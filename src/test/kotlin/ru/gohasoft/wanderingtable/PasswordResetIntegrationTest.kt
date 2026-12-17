@@ -70,7 +70,7 @@ class PasswordResetIntegrationTest : IntegrationTestBase() {
     }
 
     @Test
-    fun `rejects a wrong code with 401`() {
+    fun `a wrong code consumes the current code and a resend restores access`() {
         val email = "reset-wrong-code@example.com"
         register(email)
         forgotPassword(email)
@@ -78,6 +78,9 @@ class PasswordResetIntegrationTest : IntegrationTestBase() {
         val wrongCode = codeFor(email).let { if (it == "000000") "111111" else "000000" }
 
         assertThat(verifyCode(email, wrongCode).response.status).isEqualTo(401)
+        assertThat(verifyCode(email, codeFor(email)).response.status).isEqualTo(401)
+        forgotPassword(email)
+        assertThat(verifyCode(email, codeFor(email)).response.status).isEqualTo(200)
     }
 
     @Test
@@ -113,7 +116,7 @@ class PasswordResetIntegrationTest : IntegrationTestBase() {
 
         assertThat(secondCode).isNotEqualTo(firstCode)
         assertThat(verifyCode(email, firstCode).response.status).isEqualTo(401)
-        assertThat(verifyCode(email, secondCode).response.status).isEqualTo(200)
+        assertThat(verifyCode(email, secondCode).response.status).isEqualTo(401)
     }
 
     @Test
@@ -122,6 +125,7 @@ class PasswordResetIntegrationTest : IntegrationTestBase() {
         register(email)
         forgotPassword(email)
         val resetToken = verifyCode(email, codeFor(email)).readField("resetToken")
+        assertThat(verifyCode(email, codeFor(email)).response.status).isEqualTo(401)
 
         assertThat(resetPassword(resetToken, NEW_PASSWORD).response.status).isEqualTo(204)
         assertThat(resetPassword(resetToken, "AnotherPass3").response.status).isEqualTo(401)

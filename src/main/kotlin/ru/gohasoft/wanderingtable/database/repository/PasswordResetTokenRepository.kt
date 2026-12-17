@@ -24,6 +24,10 @@ interface PasswordResetTokenRepository : JpaRepository<PasswordResetToken, Strin
     @Query("delete from PasswordResetToken t where t.id = :id")
     fun consumeById(@Param("id") id: String): Int
 
+    @Modifying
+    @Query("delete from PasswordResetToken t where t.userId = :userId and t.stage = :stage")
+    fun deleteForStage(@Param("userId") userId: String, @Param("stage") stage: ResetStage): Int
+
     /** Новый запрос кода отменяет все прежние: у пользователя всегда живёт не более одного. */
     @Modifying
     @Query("delete from PasswordResetToken t where t.userId = :userId")

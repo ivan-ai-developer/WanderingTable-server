@@ -136,14 +136,18 @@ class AuthService(
     }
 
     /** Обменивает код из письма на одноразовый resetToken. Код расходуется в любом случае. */
-    @Transactional
+    // При отказе с 401 удаление кода должно сохраниться.
+    @Transactional(noRollbackFor = [ResponseStatusException::class])
     fun verifyResetCode(email: String, code: String): String {
         val user = userRepository.findByEmail(normalizeEmail(email))
             ?: throw unauthorized(INVALID_RESET_CODE)
 
         val stored = passwordResetTokenRepository
             .findByHashedTokenAndStage(hashResetCode(user.id.value, code), ResetStage.CODE)
-            ?: throw unauthorized(INVALID_RESET_CODE)
+            ?: run {
+                passwordResetTokenRepository.deleteForStage(user.id.value, ResetStage.CODE)
+                throw unauthorized(INVALID_RESET_CODE)
+            }
 
         consumeOrReject(stored, INVALID_RESET_CODE)
 
