@@ -35,6 +35,29 @@ class RegularGameIntegrationTest : ClubFixtures() {
     }
 
     @Test
+    fun `creates a regular game with a null description`() {
+        val gameId = createGame(name = "Catan", minPlayers = 3, maxPlayers = 6)
+        val player = registerWithRoles("rg-null-description@example.com")
+
+        val result = postJson(
+            "/events/regular-games",
+            mapOf(
+                "gameId" to gameId,
+                "title" to "Catan",
+                "description" to null,
+                "startsAt" to Instant.now().plus(1, ChronoUnit.DAYS).toString(),
+                "durationMinutes" to 90,
+                "minParticipants" to 3,
+                "maxParticipants" to 4
+            ),
+            player.accessToken
+        )
+
+        assertThat(result.response.status).isEqualTo(200)
+        assertThat(result.readField("description")).isEmpty()
+    }
+
+    @Test
     fun `requires a token`() {
         val gameId = createGame()
 

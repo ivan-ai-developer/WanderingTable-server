@@ -14,6 +14,8 @@ interface UserDeviceRepository : JpaRepository<UserDevice, String> {
 
     fun findByUserIdNot(userId: String): List<UserDevice>
 
+    fun findByUserIdIn(userIds: Collection<String>): List<UserDevice>
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from UserDevice d where d.userId = :userId and d.fcmToken = :fcmToken")
     fun unregister(

@@ -1,5 +1,6 @@
 package ru.gohasoft.wanderingtable.service
 
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.http.HttpStatus
@@ -17,7 +18,8 @@ import kotlin.jvm.optionals.getOrNull
 @Service
 class NewsNoteService(
     private val newsNoteRepository: NewsNoteRepository,
-    private val userService: UserService
+    private val userService: UserService,
+    private val publisher: ApplicationEventPublisher,
 ) {
 
     /** Лента новостей клуба — читается без авторизации. */
@@ -41,7 +43,13 @@ class NewsNoteService(
                 createdAt = nowTruncated(),
                 ownerId = ownerId
             )
-        return newsNoteRepository.save(note)
+        val saved = newsNoteRepository.save(note)
+        if (existing == null) {
+            publisher.publishEvent(
+                NewsPublishedPushNotification(saved.id.value, saved.ownerId.value, saved.title)
+            )
+        }
+        return saved
     }
 
     @Transactional

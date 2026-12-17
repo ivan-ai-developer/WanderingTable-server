@@ -15,7 +15,7 @@ data class CreateRegularGameRequest(
     @field:Size(max = 200, message = "Title must be at most 200 characters long.")
     val title: String,
     @field:Size(max = 2000, message = "Description must be at most 2000 characters long.")
-    val description: String = "",
+    val description: String? = null,
     val startsAt: Instant,
     @field:Min(value = 1, message = "durationMinutes must be at least 1.")
     val durationMinutes: Int? = null,

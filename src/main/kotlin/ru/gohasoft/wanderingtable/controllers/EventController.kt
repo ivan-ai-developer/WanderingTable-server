@@ -40,7 +40,7 @@ class EventController(
             creatorId = getCurrentObjectId(),
             gameId = ObjectId(body.gameId),
             title = body.title,
-            description = body.description,
+            description = body.description.orEmpty(),
             startsAt = body.startsAt,
             durationMinutes = body.durationMinutes,
             minParticipants = body.minParticipants,

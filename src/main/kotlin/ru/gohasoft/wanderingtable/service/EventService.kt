@@ -1,5 +1,6 @@
 package ru.gohasoft.wanderingtable.service
 
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
@@ -13,6 +14,7 @@ import ru.gohasoft.wanderingtable.database.model.Role
 import ru.gohasoft.wanderingtable.database.model.event.Event
 import ru.gohasoft.wanderingtable.database.model.event.EventParticipant
 import ru.gohasoft.wanderingtable.database.model.event.EventStatus
+import ru.gohasoft.wanderingtable.database.model.event.RegularGame
 import ru.gohasoft.wanderingtable.database.repository.EventParticipantRepository
 import ru.gohasoft.wanderingtable.database.repository.EventRepository
 import kotlin.jvm.optionals.getOrNull
@@ -24,7 +26,8 @@ import kotlin.jvm.optionals.getOrNull
 class EventService(
     private val eventRepository: EventRepository,
     private val eventParticipantRepository: EventParticipantRepository,
-    private val userService: UserService
+    private val userService: UserService,
+    private val publisher: ApplicationEventPublisher,
 ) {
 
     fun requireById(eventId: ObjectId): Event =
@@ -79,7 +82,20 @@ class EventService(
             throw ResponseStatusException(HttpStatus.CONFLICT, "Already joined this event.")
         }
 
-        return requireById(eventId)
+        val joined = requireById(eventId)
+        if (joined is RegularGame) {
+            publisher.publishEvent(
+                ParticipantJoinedPushNotification(
+                    eventId = joined.id.value,
+                    title = joined.title,
+                    gameId = joined.gameId.value,
+                    recipientIds = (participantIds(eventId) + joined.creatorId.value)
+                        .filterNot { it == userId.value }
+                        .distinct(),
+                )
+            )
+        }
+        return joined
     }
 
     @Transactional

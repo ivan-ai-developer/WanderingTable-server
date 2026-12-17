@@ -26,6 +26,8 @@ class EventCreatedPushNotificationTest {
                 eventType = "REGULAR_GAME",
                 title = "Saturday game",
                 creatorId = "creator-id",
+                gameId = "game-123",
+                gameName = "Chess",
             )
         )
 
@@ -36,7 +38,9 @@ class EventCreatedPushNotificationTest {
                 match {
                     it["eventType"] == "REGULAR_GAME" &&
                         it["eventId"] == "event-123" &&
-                        it["type"] == "GENERAL"
+                        it["type"] == "GENERAL" &&
+                        it["gameId"] == "game-123" &&
+                        it["gameName"] == "Chess"
                 },
             )
         }

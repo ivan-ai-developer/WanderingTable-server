@@ -78,7 +78,7 @@ class GameEventService(
         eventParticipantRepository.save(
             EventParticipant(eventId = saved.id, userId = creatorId)
         )
-        eventPushNotificationPublisher.publishCreated(saved)
+        eventPushNotificationPublisher.publishCreated(saved, game.name)
         return saved as RegularGame
     }
 

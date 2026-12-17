@@ -25,6 +25,11 @@ import ru.gohasoft.wanderingtable.database.model.event.EventStatus
  */
 interface EventRepository : JpaRepository<Event, String> {
 
+    /** Shares the event row lock with joins, cancellation and start transitions. */
+    @Query(value = "select id from events where id = :eventId for update", nativeQuery = true)
+    fun lockForReminder(@Param("eventId") eventId: String): String?
+
+
     /** Атомарно занимает место: 1 — успех, 0 — мест нет или событие не набирает участников. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
