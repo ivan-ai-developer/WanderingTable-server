@@ -44,6 +44,9 @@ services:
       - SPRING_MAIL_PORT=${SPRING_MAIL_PORT:-1025}
       - SPRING_MAIL_USERNAME=${SPRING_MAIL_USERNAME:-}
       - SPRING_MAIL_PASSWORD=${SPRING_MAIL_PASSWORD:-}
+      - SMTP_AUTH=${SMTP_AUTH:-false}
+      - SMTP_STARTTLS=${SMTP_STARTTLS:-false}
+      - SMTP_SSL=${SMTP_SSL:-false}
       - MAIL_FROM=${MAIL_FROM:-no-reply@wanderingtable.local}
     volumes:
       - ${FIREBASE_SECRETS_DIR:-./secrets}:/run/secrets:ro
