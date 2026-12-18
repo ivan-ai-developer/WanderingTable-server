@@ -14,6 +14,9 @@ import jakarta.persistence.Transient
 @DiscriminatorValue(RegularGame.TYPE)
 class RegularGame : GameEvent() {
 
+    @jakarta.persistence.Column(name = "table_number")
+    var tableNumber: Int? = null
+
     @get:Transient
     override val eventType: String get() = TYPE
 

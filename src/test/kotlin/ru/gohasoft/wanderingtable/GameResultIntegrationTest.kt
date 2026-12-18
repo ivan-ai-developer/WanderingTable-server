@@ -2,10 +2,31 @@ package ru.gohasoft.wanderingtable
 
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import ru.gohasoft.wanderingtable.database.model.Role
 import ru.gohasoft.wanderingtable.support.ClubFixtures
 import ru.gohasoft.wanderingtable.support.runConcurrently
 
 class GameResultIntegrationTest : ClubFixtures() {
+
+    @Test
+    fun `the reserved table survives a detail reload`() {
+        val manager = registerWithRoles("tables@example.com", Role.CLUB_MANAGER)
+        val tableId = postJson("/tables", mapOf("name" to "Window"), manager.accessToken).readField("id")
+        val creator = registerWithRoles("table-owner@example.com")
+        val gameId = createGame(name = "Table test", resultType = "POINTS", minPlayers = 2, maxPlayers = 4)
+        val response = postJson(
+            "/events/regular-games",
+            mapOf(
+                "gameId" to gameId, "title" to "Friday",
+                "startsAt" to java.time.Instant.now().plusSeconds(3600).toString(),
+                "minParticipants" to 2, "maxParticipants" to 4, "tableIds" to listOf(tableId)
+            ),
+            creator.accessToken
+        )
+        val id = response.jsonTree().get("id").asString()
+        val detail = getJson("/events/$id", creator.accessToken).jsonTree()
+        assertThat(detail.get("tables").single().get("id").asString()).isEqualTo(tableId)
+    }
 
     /** Готовит партию в статусе IN_PROGRESS с двумя участниками. */
     private fun startedGame(
@@ -46,6 +67,15 @@ class GameResultIntegrationTest : ClubFixtures() {
             .associate { it.get("userId").asString() to it.get("outcome").asString() }
         assertThat(outcomes[creator.id]).isEqualTo("WIN")
         assertThat(outcomes[guest.id]).isEqualTo("LOSS")
+
+        val detail = getJson("/events/$eventId", guest.accessToken).jsonTree()
+        val members = detail.get("members").associateBy { it.get("id").asString() }
+        assertThat(members.keys).containsExactlyInAnyOrder(creator.id, guest.id)
+        val host = members.getValue(creator.id)
+        assertThat(host.get("name").asString()).isNotBlank()
+        assertThat(host.get("gameWins").asInt()).isEqualTo(1)
+        assertThat(host.get("gamePlays").asInt()).isEqualTo(1)
+        assertThat(members.getValue(guest.id).get("gameWins").asInt()).isZero()
     }
 
     @Test

@@ -24,6 +24,7 @@ import kotlin.jvm.optionals.getOrNull
  */
 @Service
 class EventService(
+    private val clubTables: ClubTableService,
     private val eventRepository: EventRepository,
     private val eventParticipantRepository: EventParticipantRepository,
     private val userService: UserService,
@@ -155,6 +156,7 @@ class EventService(
                 "Event cannot be cancelled (status=${event.status})."
             )
         }
+        clubTables.releaseEvent(eventId.value)
         return requireById(eventId)
     }
 

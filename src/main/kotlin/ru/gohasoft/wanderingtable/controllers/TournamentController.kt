@@ -23,6 +23,7 @@ import ru.gohasoft.wanderingtable.controllers.dto.toTournamentResponse
 import ru.gohasoft.wanderingtable.controllers.utils.getCurrentObjectId
 import ru.gohasoft.wanderingtable.database.model.ObjectId
 import ru.gohasoft.wanderingtable.database.model.event.EventStatus
+import ru.gohasoft.wanderingtable.service.ClubTableService
 import ru.gohasoft.wanderingtable.service.EventService
 import ru.gohasoft.wanderingtable.service.TournamentService
 
@@ -33,6 +34,7 @@ import ru.gohasoft.wanderingtable.service.TournamentService
 @RestController
 @RequestMapping("/events/tournaments")
 class TournamentController(
+    private val clubTables: ClubTableService,
     private val tournamentService: TournamentService,
     private val eventService: EventService
 ) {
@@ -55,8 +57,9 @@ class TournamentController(
             eliminationStrategy = body.eliminationStrategy,
             scoringStrategy = body.scoringStrategy,
             seasonStart = body.seasonStart,
-            seasonEnd = body.seasonEnd
-        ).toTournamentResponse()
+            seasonEnd = body.seasonEnd,
+            tableIds = body.tableIds
+        ).let { it.toTournamentResponse(tables = clubTables.forEvent(it)) }
 
     @GetMapping
     fun list(
@@ -71,8 +74,8 @@ class TournamentController(
     @GetMapping("/{id}")
     fun findById(@PathVariable id: String): TournamentResponse {
         val tournamentId = ObjectId(id)
-        return tournamentService.requireById(tournamentId)
-            .toTournamentResponse(participants = eventService.participantIds(tournamentId))
+        val event = tournamentService.requireById(tournamentId)
+        return event.toTournamentResponse(eventService.participantIds(tournamentId), clubTables.forEvent(event))
     }
 
     /** Порождает сетку партий по стратегии турнира. */
@@ -99,8 +102,9 @@ class TournamentController(
             leagueId = ObjectId(id),
             participantIds = body.participantIds,
             startsAt = body.startsAt,
-            durationMinutes = body.durationMinutes
-        ).toResponse()
+            durationMinutes = body.durationMinutes,
+            tableIds = body.tableIds
+        ).let { it.toResponse(tables = clubTables.forEvent(it)) }
 
     @GetMapping("/{id}/standings")
     fun leagueStandings(@PathVariable id: String): List<LeagueStandingResponse> =

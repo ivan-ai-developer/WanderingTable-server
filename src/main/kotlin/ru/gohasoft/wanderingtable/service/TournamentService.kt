@@ -33,6 +33,7 @@ enum class TournamentKind { SINGLE, CHAMPIONSHIP, LEAGUE }
 
 @Service
 class TournamentService(
+    private val clubTables: ClubTableService,
     private val tournamentEventRepository: TournamentEventRepository,
     private val tournamentGameRepository: TournamentGameRepository,
     private val eventParticipantRepository: EventParticipantRepository,
@@ -82,7 +83,8 @@ class TournamentService(
         eliminationStrategy: EliminationStrategyType,
         scoringStrategy: LeagueScoringStrategyType,
         seasonStart: Instant?,
-        seasonEnd: Instant?
+        seasonEnd: Instant?,
+        tableIds: List<String> = emptyList()
     ): TournamentEvent {
         gameService.requireById(gameId)
         if (maxParticipants < minParticipants) {
@@ -125,6 +127,7 @@ class TournamentService(
         }
 
         val saved = tournamentEventRepository.save(event)
+        clubTables.reserve(saved, tableIds)
         eventParticipantRepository.save(EventParticipant(eventId = saved.id, userId = creatorId))
         eventPushNotificationPublisher.publishCreated(saved)
         return saved
@@ -214,7 +217,8 @@ class TournamentService(
         leagueId: ObjectId,
         participantIds: List<String>,
         startsAt: Instant,
-        durationMinutes: Int?
+        durationMinutes: Int?,
+        tableIds: List<String> = emptyList()
     ): TournamentGame {
         val tournament = requireById(leagueId)
         val league = tournament as? League
@@ -271,6 +275,7 @@ class TournamentService(
             this.participantsCount = distinct.size
         }
         val saved = tournamentGameRepository.save(gameEvent)
+        clubTables.reserve(saved, tableIds)
         distinct.forEach {
             eventParticipantRepository.save(
                 EventParticipant(eventId = saved.id, userId = ObjectId(it))

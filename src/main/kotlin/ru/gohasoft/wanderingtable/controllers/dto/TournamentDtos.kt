@@ -41,7 +41,8 @@ data class CreateTournamentRequest(
     val eliminationStrategy: EliminationStrategyType = EliminationStrategyType.LOSER_ELIMINATION,
     val scoringStrategy: LeagueScoringStrategyType = LeagueScoringStrategyType.LEVEL_WEIGHTED,
     val seasonStart: Instant? = null,
-    val seasonEnd: Instant? = null
+    val seasonEnd: Instant? = null,
+    val tableIds: List<String> = emptyList()
 )
 
 data class CreateLeagueGameRequest(
@@ -49,7 +50,8 @@ data class CreateLeagueGameRequest(
     val participantIds: List<String>,
     val startsAt: Instant,
     @field:Min(value = 1, message = "durationMinutes must be at least 1.")
-    val durationMinutes: Int? = null
+    val durationMinutes: Int? = null,
+    val tableIds: List<String> = emptyList()
 )
 
 /** Ответ по турнирному событию: общие поля [EventResponse] плюс специфика соревнования. */
@@ -67,8 +69,11 @@ data class TournamentResponse(
     val seasonEnd: Instant? = null
 )
 
-fun TournamentEvent.toTournamentResponse(participants: List<String>? = null) = TournamentResponse(
-    event = toResponse(participants),
+fun TournamentEvent.toTournamentResponse(
+    participants: List<String>? = null,
+    tables: List<ClubTableResponse>? = null,
+) = TournamentResponse(
+    event = toResponse(participants, tables),
     startsAt = startsAt,
     endsAt = endsAt,
     entryFee = entryFee,

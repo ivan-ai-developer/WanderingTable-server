@@ -15,6 +15,9 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import ru.gohasoft.wanderingtable.controllers.dto.CreateRegularGameRequest
+import ru.gohasoft.wanderingtable.controllers.dto.EventMemberResponse
+import ru.gohasoft.wanderingtable.database.repository.UserRepository
+import ru.gohasoft.wanderingtable.database.repository.GameResultRepository
 import ru.gohasoft.wanderingtable.controllers.dto.EventResponse
 import ru.gohasoft.wanderingtable.controllers.dto.FinishGameEventRequest
 import ru.gohasoft.wanderingtable.controllers.dto.FinishedGameEventResponse
@@ -24,13 +27,17 @@ import ru.gohasoft.wanderingtable.controllers.dto.toResponse
 import ru.gohasoft.wanderingtable.controllers.utils.getCurrentObjectId
 import ru.gohasoft.wanderingtable.database.model.ObjectId
 import ru.gohasoft.wanderingtable.database.model.event.EventStatus
+import ru.gohasoft.wanderingtable.service.ClubTableService
 import ru.gohasoft.wanderingtable.service.EventService
 import ru.gohasoft.wanderingtable.service.GameEventService
 
 @RestController
 @RequestMapping("/events")
 class EventController(
+    private val clubTables: ClubTableService,
     private val eventService: EventService,
+    private val users: UserRepository,
+    private val results: GameResultRepository,
     private val gameEventService: GameEventService
 ) {
 
@@ -44,8 +51,9 @@ class EventController(
             startsAt = body.startsAt,
             durationMinutes = body.durationMinutes,
             minParticipants = body.minParticipants,
+            tableIds = body.tableIds,
             maxParticipants = body.maxParticipants
-        ).toResponse()
+        ).let { it.toResponse(tables = clubTables.forEvent(it)) }
 
     /** Общее расписание клуба: партии и турнирные события вместе. */
     @GetMapping
@@ -61,8 +69,18 @@ class EventController(
     @GetMapping("/{id}")
     fun findById(@PathVariable id: String): EventResponse {
         val eventId = ObjectId(id)
-        return eventService.requireById(eventId)
-            .toResponse(participants = eventService.participantIds(eventId))
+        val event = eventService.requireById(eventId)
+        val participants = eventService.participantIds(eventId)
+        val ids = participants.toSet() + event.creatorId.value
+        val records = results.records(ids, event.gameId.value).associateBy { it.userId }
+        val members = users.findAllById(ids).map { user ->
+            val record = records[user.id.value]
+            EventMemberResponse(
+                user.id.value, user.name, record?.wins ?: 0,
+                record?.gameWins ?: 0, record?.gamePlays ?: 0
+            )
+        }
+        return event.toResponse(participants, clubTables.forEvent(event)).copy(members = members)
     }
 
     @PostMapping("/{id}/join")

@@ -22,7 +22,18 @@ data class CreateRegularGameRequest(
     @field:Min(value = 1, message = "minParticipants must be at least 1.")
     val minParticipants: Int,
     @field:Min(value = 1, message = "maxParticipants must be at least 1.")
-    val maxParticipants: Int
+    val maxParticipants: Int,
+    @field:jakarta.validation.constraints.Null(message = "Use tableIds to book club tables.")
+    val tableNumber: Int? = null,
+    val tableIds: List<String> = emptyList()
+)
+
+data class EventMemberResponse(
+    val id: String,
+    val name: String,
+    val wins: Long,
+    val gameWins: Long,
+    val gamePlays: Long
 )
 
 /**
@@ -49,10 +60,17 @@ data class EventResponse(
     /** Только для партий (`GameEvent`). */
     val durationMinutes: Int? = null,
     /** Заполняется только при запросе одного события. */
-    val participants: List<String>? = null
+    val participants: List<String>? = null,
+    val tableNumber: Int? = null,
+    val tables: List<ClubTableResponse>? = null,
+    val members: List<EventMemberResponse>? = null
 )
 
-fun Event.toResponse(participants: List<String>? = null) = EventResponse(
+fun Event.toResponse(
+    participants: List<String>? = null,
+    tables: List<ClubTableResponse>? = null,
+) = EventResponse(
+    tables = tables,
     id = id.value,
     type = eventType,
     title = title,
@@ -66,5 +84,6 @@ fun Event.toResponse(participants: List<String>? = null) = EventResponse(
     createdAt = createdAt,
     startsAt = (this as? GameEvent)?.startsAt,
     durationMinutes = (this as? GameEvent)?.durationMinutes,
+    tableNumber = (this as? ru.gohasoft.wanderingtable.database.model.event.RegularGame)?.tableNumber,
     participants = participants
 )

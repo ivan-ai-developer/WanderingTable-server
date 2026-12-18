@@ -25,6 +25,7 @@ import kotlin.jvm.optionals.getOrNull
 
 @Service
 class GameEventService(
+    private val clubTables: ClubTableService,
     private val gameEventRepository: GameEventRepository,
     private val eventParticipantRepository: EventParticipantRepository,
     private val eventRepository: EventRepository,
@@ -58,7 +59,8 @@ class GameEventService(
         startsAt: Instant,
         durationMinutes: Int?,
         minParticipants: Int,
-        maxParticipants: Int
+        maxParticipants: Int,
+        tableIds: List<String> = emptyList()
     ): RegularGame {
         val game = gameService.requireById(gameId)
         validateParticipantBounds(game, minParticipants, maxParticipants)
@@ -75,6 +77,7 @@ class GameEventService(
             this.participantsCount = 1
         }
         val saved = gameEventRepository.save(regularGame)
+        clubTables.reserve(saved, tableIds)
         eventParticipantRepository.save(
             EventParticipant(eventId = saved.id, userId = creatorId)
         )
@@ -125,6 +128,7 @@ class GameEventService(
         results.forEach { it.outcome = it.resolveOutcome(results) }
         val savedResults = gameResultRepository.saveAll(results)
 
+        clubTables.releaseEvent(eventId.value)
         val finished = requireById(eventId)
         if (finished is TournamentGame) {
             tournamentProgressService.onTournamentGameFinished(finished, savedResults)
