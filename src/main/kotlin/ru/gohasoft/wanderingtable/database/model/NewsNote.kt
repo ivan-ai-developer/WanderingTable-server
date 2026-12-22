@@ -12,5 +12,6 @@ data class NewsNote(
     val title: String,
     val content: String,
     val createdAt: Instant,
-    val ownerId: ObjectId
+    val ownerId: ObjectId,
+    val imageRevision: String? = null,
 )

@@ -4,20 +4,21 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.http.HttpStatus
-import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
 import ru.gohasoft.wanderingtable.database.model.NewsNote
+import ru.gohasoft.wanderingtable.database.model.NewsNoteImage
 import ru.gohasoft.wanderingtable.database.model.ObjectId
 import ru.gohasoft.wanderingtable.database.model.Role
 import ru.gohasoft.wanderingtable.database.model.nowTruncated
+import ru.gohasoft.wanderingtable.database.repository.NewsNoteImageRepository
 import ru.gohasoft.wanderingtable.database.repository.NewsNoteRepository
-import kotlin.jvm.optionals.getOrNull
 
 @Service
 class NewsNoteService(
     private val newsNoteRepository: NewsNoteRepository,
+    private val images: NewsNoteImageRepository,
     private val userService: UserService,
     private val publisher: ApplicationEventPublisher,
 ) {
@@ -28,23 +29,44 @@ class NewsNoteService(
     fun findByOwner(ownerId: ObjectId, pageable: Pageable): Page<NewsNote> =
         newsNoteRepository.findByOwnerId(ownerId.value, pageable)
 
-    @PreAuthorize("hasRole('NEWS_CREATOR')")
+    fun getImage(id: String, revision: String?): ByteArray =
+        images.findImage(id, revision)?.jpeg
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Note image not found.")
+
     @Transactional
-    fun save(ownerId: ObjectId, id: String?, title: String, content: String): NewsNote {
-        val existing = id?.let { newsNoteRepository.findById(it).getOrNull() }
-        if (existing != null && existing.ownerId != ownerId) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to modify this note.")
+    fun save(
+        actorId: ObjectId,
+        id: String?,
+        title: String,
+        content: String,
+        imageBase64: String?,
+        removeImage: Boolean,
+    ): NewsNote {
+        val note = if (id == null) {
+            if (!userService.requireById(actorId).hasRole(Role.NEWS_CREATOR)) {
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to publish news.")
+            }
+            NewsNote(title = title, content = content, createdAt = nowTruncated(), ownerId = actorId)
+        } else {
+            requireEditable(actorId, id).copy(title = title, content = content)
         }
-        val note = existing?.copy(title = title, content = content)
-            ?: NewsNote(
-                id = id?.let(::ObjectId) ?: ObjectId.get(),
-                title = title,
-                content = content,
-                createdAt = nowTruncated(),
-                ownerId = ownerId
-            )
-        val saved = newsNoteRepository.save(note)
-        if (existing == null) {
+
+        if (imageBase64 != null && removeImage) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot replace and remove an image together.")
+        }
+        val jpeg = imageBase64?.let(::decodeNewsImage)
+        val revision = when {
+            jpeg != null -> ObjectId.get().value
+            removeImage -> null
+            else -> note.imageRevision
+        }
+        val saved = newsNoteRepository.save(note.copy(imageRevision = revision))
+        if (jpeg != null) {
+            images.save(NewsNoteImage(saved.id.value, jpeg))
+        } else if (removeImage && note.imageRevision != null) {
+            images.deleteById(saved.id.value)
+        }
+        if (id == null) {
             publisher.publishEvent(
                 NewsPublishedPushNotification(saved.id.value, saved.ownerId.value, saved.title)
             )
@@ -54,15 +76,17 @@ class NewsNoteService(
 
     @Transactional
     fun deleteById(actorId: ObjectId, noteId: ObjectId) {
-        val note = newsNoteRepository.findById(noteId.value).getOrNull()
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Note not found.")
+        val note = requireEditable(actorId, noteId.value)
+        if (note.imageRevision != null) images.deleteById(note.id.value)
+        newsNoteRepository.delete(note)
+    }
 
-        // Раньше удаление чужой записи молча возвращало 200, ничего не удалив.
-        val isOwner = note.ownerId == actorId
-        val isClubManager = userService.requireById(actorId).hasRole(Role.CLUB_MANAGER)
-        if (!isOwner && !isClubManager) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to delete this note.")
+    private fun requireEditable(actorId: ObjectId, id: String): NewsNote {
+        val note = newsNoteRepository.findForUpdate(id)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Note not found.")
+        if (note.ownerId != actorId && !userService.requireById(actorId).hasRole(Role.CLUB_MANAGER)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to modify this note.")
         }
-        newsNoteRepository.deleteById(note.id.value)
+        return note
     }
 }

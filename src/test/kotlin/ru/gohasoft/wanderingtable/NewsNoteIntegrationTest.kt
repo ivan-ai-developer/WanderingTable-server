@@ -4,6 +4,10 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import ru.gohasoft.wanderingtable.database.model.Role
 import ru.gohasoft.wanderingtable.support.IntegrationTestBase
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import javax.imageio.ImageIO
 
 class NewsNoteIntegrationTest : IntegrationTestBase() {
 
@@ -47,6 +51,106 @@ class NewsNoteIntegrationTest : IntegrationTestBase() {
 
         assertThat(updated.readField("title")).isEqualTo("V2")
         assertThat(updated.readField("createdAt")).isEqualTo(createdAt)
+    }
+
+    @Test
+    fun `author can edit after losing the right to publish and manager can edit without taking ownership`() {
+        val author = registerWithRoles("author@example.com", Role.NEWS_CREATOR)
+        val manager = registerWithRoles("manager@example.com", Role.CLUB_MANAGER)
+        val body = mapOf("title" to "First", "content" to "Text")
+        val created = postJson("/notes", body, author.accessToken)
+        val id = created.readField("id")
+
+        val revoke = patchJson("/users/${author.id}/roles", mapOf("roles" to listOf("PLAYER")), manager.accessToken)
+        assertThat(revoke.response.status).isEqualTo(200)
+        for (actor in listOf(author, manager)) {
+            assertThat(postJson("/notes", body, actor.accessToken).response.status).isEqualTo(403)
+            val edit = body + mapOf("id" to id, "title" to "Edited by ${actor.id}")
+            val updated = postJson("/notes", edit, actor.accessToken)
+            assertThat(updated.response.status).isEqualTo(200)
+            assertThat(updated.readField("title")).isEqualTo(edit.getValue("title"))
+            assertThat(updated.readField("ownerId")).isEqualTo(author.id)
+            assertThat(updated.readField("createdAt")).isEqualTo(created.readField("createdAt"))
+        }
+        assertThat(getJson("/notes/my", manager.accessToken).jsonTree().get("totalElements").asLong()).isZero()
+    }
+
+    @Test
+    fun `an edit cannot republish a deleted note`() {
+        val author = registerWithRoles("author@example.com", Role.NEWS_CREATOR)
+        val body = mapOf("title" to "News", "content" to "Text")
+        val created = postJson("/notes", body, author.accessToken)
+        val id = created.readField("id")
+        assertThat(deleteJson("/notes/$id", author.accessToken).response.status).isEqualTo(204)
+        assertThat(postJson("/notes", body + ("id" to id), author.accessToken).response.status).isEqualTo(404)
+        assertThat(getJson("/notes").jsonTree().get("totalElements").asLong()).isZero()
+    }
+
+    @Test
+    fun `feed and own notes link the public JPEG which can be preserved replaced and removed`() {
+        val author = registerWithRoles("author@example.com", Role.NEWS_CREATOR)
+        val manager = registerWithRoles("manager@example.com", Role.CLUB_MANAGER)
+        val first = jpeg(5)
+        val second = jpeg(8)
+        val body = mapOf("title" to "News", "content" to "Text")
+        val created = postJson("/notes", body + ("imageBase64" to first), author.accessToken)
+        val id = created.readField("id")
+        val url = created.readField("imageUrl")
+        assertThat(url).startsWith("notes/$id/image?v=")
+        val photo = getJson("/$url").response
+        assertThat(photo.status).isEqualTo(200)
+        assertThat(photo.contentType).isEqualTo("image/jpeg")
+        assertThat(photo.contentAsByteArray).isEqualTo(Base64.getDecoder().decode(first))
+
+        for (response in listOf(getJson("/notes"), getJson("/notes/my", author.accessToken))) {
+            val item = response.jsonTree().get("content").get(0)
+            assertThat(item.get("imageUrl").asString()).isEqualTo(url)
+            assertThat(item.has("imageBase64")).isFalse()
+        }
+
+        val edit = body + mapOf("id" to id, "title" to "Edited")
+        assertThat(postJson("/notes", edit, manager.accessToken).readField("imageUrl")).isEqualTo(url)
+        val updated = postJson("/notes", edit + ("imageBase64" to second), manager.accessToken)
+        val newUrl = updated.readField("imageUrl")
+        assertThat(newUrl).isNotEqualTo(url)
+        assertThat(getJson("/$url").response.status).isEqualTo(404)
+        assertThat(getJson("/$newUrl").response.contentAsByteArray).isEqualTo(Base64.getDecoder().decode(second))
+
+        val removed = postJson("/notes", edit + ("removeImage" to true), author.accessToken)
+        assertThat(removed.response.status).isEqualTo(200)
+        assertThat(removed.jsonTree().get("imageUrl").isNull).isTrue()
+        assertThat(getJson("/notes/$id/image").response.status).isEqualTo(404)
+
+        val added = postJson("/notes", edit + ("imageBase64" to first), author.accessToken)
+        assertThat(getJson("/" + added.readField("imageUrl")).response.status).isEqualTo(200)
+        assertThat(deleteJson("/notes/$id", manager.accessToken).response.status).isEqualTo(204)
+        assertThat(jdbcTemplate.queryForObject("select count(*) from news_note_images", Long::class.java)).isEqualTo(0L)
+    }
+
+    @Test
+    fun `invalid images and conflicting edits leave the note unchanged`() {
+        val author = registerWithRoles("author@example.com", Role.NEWS_CREATOR)
+        val other = registerWithRoles("other@example.com", Role.NEWS_CREATOR)
+        val original = mapOf("title" to "Original", "content" to "Text", "imageBase64" to jpeg(4))
+        val created = postJson("/notes", original, author.accessToken)
+        val edit = original + mapOf("id" to created.readField("id"), "title" to "Edit")
+        for (bad in listOf("!!", "aGVsbG8=", jpeg(4097))) {
+            assertThat(postJson("/notes", edit + ("imageBase64" to bad), author.accessToken).response.status)
+                .isEqualTo(400)
+        }
+        assertThat(postJson("/notes", edit + ("removeImage" to true), author.accessToken).response.status)
+            .isEqualTo(400)
+        assertThat(postJson("/notes", edit + ("imageBase64" to jpeg(20)), other.accessToken).response.status)
+            .isEqualTo(403)
+        val current = getJson("/notes").jsonTree().get("content").get(0)
+        assertThat(current.get("title").asString()).isEqualTo("Original")
+        assertThat(current.get("imageUrl").asString()).isEqualTo(created.readField("imageUrl"))
+    }
+
+    private fun jpeg(width: Int): String {
+        val output = ByteArrayOutputStream()
+        ImageIO.write(BufferedImage(width, 2, BufferedImage.TYPE_INT_RGB), "jpeg", output)
+        return Base64.getEncoder().encodeToString(output.toByteArray())
     }
 
     @Test

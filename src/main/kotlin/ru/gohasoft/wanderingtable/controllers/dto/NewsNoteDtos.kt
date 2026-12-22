@@ -6,12 +6,14 @@ import ru.gohasoft.wanderingtable.database.model.NewsNote
 import java.time.Instant
 
 data class NewsNoteRequest(
-    /** Если задан и запись существует — обновление, иначе создание. */
+    /** Без id создаётся новость, с id редактируется существующая. */
     val id: String?,
     @field:NotBlank(message = "Title can't be blank.")
     @field:Size(max = 200, message = "Title must be at most 200 characters long.")
     val title: String,
-    val content: String
+    val content: String,
+    val imageBase64: String? = null,
+    val removeImage: Boolean = false,
 )
 
 data class NewsNoteResponse(
@@ -19,7 +21,8 @@ data class NewsNoteResponse(
     val title: String,
     val content: String,
     val createdAt: Instant,
-    val ownerId: String
+    val ownerId: String,
+    val imageUrl: String?,
 )
 
 fun NewsNote.toResponse() = NewsNoteResponse(
@@ -27,5 +30,6 @@ fun NewsNote.toResponse() = NewsNoteResponse(
     title = title,
     content = content,
     createdAt = createdAt,
-    ownerId = ownerId.value
+    ownerId = ownerId.value,
+    imageUrl = imageRevision?.let { "notes/${id.value}/image?v=$it" },
 )

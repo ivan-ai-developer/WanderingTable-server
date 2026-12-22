@@ -28,7 +28,7 @@ class SecurityConfig(
                     .requestMatchers("/auth/**")
                     .permitAll()
                     // Лента новостей клуба доступна без авторизации; /notes/my и запись — нет.
-                    .requestMatchers(HttpMethod.GET, "/notes")
+                    .requestMatchers(HttpMethod.GET, "/notes", "/notes/{id}/image")
                     .permitAll()
                     .dispatcherTypeMatchers(
                         DispatcherType.ERROR,
