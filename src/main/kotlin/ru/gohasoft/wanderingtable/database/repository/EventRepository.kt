@@ -25,6 +25,16 @@ import ru.gohasoft.wanderingtable.database.model.event.EventStatus
  */
 interface EventRepository : JpaRepository<Event, String> {
 
+    /** Только будущие заявки и места игрока. Сыгранные партии остаются в истории клуба. */
+    @Query(
+        value = """select e.id from events e join regular_games g on g.id = e.id
+            where e.status = 'PLANNED' and (e.creator_id = :userId or exists
+                (select 1 from event_participants p where p.event_id = e.id and p.user_id = :userId))
+            order by e.id for update of e""",
+        nativeQuery = true
+    )
+    fun lockPlannedGames(@Param("userId") userId: String): List<String>
+
     /** Shares the event row lock with joins, cancellation and start transitions. */
     @Query(value = "select id from events where id = :eventId for update", nativeQuery = true)
     fun lockForReminder(@Param("eventId") eventId: String): String?

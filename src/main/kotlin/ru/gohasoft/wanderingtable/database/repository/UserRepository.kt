@@ -17,6 +17,17 @@ import ru.gohasoft.wanderingtable.database.model.User
  */
 interface UserRepository : JpaRepository<User, String> {
 
+    @Query(value = "select id from users where id = :id for update", nativeQuery = true)
+    fun lockAccount(@Param("id") id: String): String?
+
+    /** Сериализует снятие роли и удаление двух последних заведующих. */
+    @Query(
+        value = """select id from users where id in
+            (select user_id from user_roles where role = 'CLUB_MANAGER') order by id for update""",
+        nativeQuery = true
+    )
+    fun lockManagers(): List<String>
+
     fun findByEmail(email: String): User?
 
     @Query("select count(u) from User u join u.roles r where r = :role")

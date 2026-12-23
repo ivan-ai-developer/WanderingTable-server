@@ -12,6 +12,10 @@ interface UserDeviceRepository : JpaRepository<UserDevice, String> {
 
     fun findByUserId(userId: String): List<UserDevice>
 
+    @Modifying
+    @Query("delete from UserDevice d where d.userId = :userId")
+    fun deleteAllForUser(@Param("userId") userId: String): Int
+
     fun findByUserIdNot(userId: String): List<UserDevice>
 
     fun findByUserIdIn(userIds: Collection<String>): List<UserDevice>

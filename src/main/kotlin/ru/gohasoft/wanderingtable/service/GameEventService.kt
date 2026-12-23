@@ -42,8 +42,8 @@ class GameEventService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Game event not found.")
 
     /** История партий игрока: и клубные, и турнирные. */
-    fun history(userId: ObjectId, pageable: Pageable): Page<GameEvent> =
-        gameEventRepository.findByParticipant(userId.value, pageable)
+    fun history(userId: ObjectId, status: EventStatus?, pageable: Pageable): Page<GameEvent> =
+        gameEventRepository.findByParticipant(userId.value, status, pageable)
 
     /**
      * Создание заявки на партию. Доступно базовой роли `PLAYER` — это и есть «запрос оппонента».

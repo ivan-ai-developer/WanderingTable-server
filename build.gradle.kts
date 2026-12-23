@@ -26,10 +26,12 @@ java {
 }
 
 repositories {
+	google { content { includeGroupByRegex("androidx[.].*") } }
 	mavenCentral()
 }
 
 dependencies {
+	implementation("androidx.compose.remote:remote-creation-jvm:1.0.0-alpha26")
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 	implementation("org.springframework.boot:spring-boot-starter-web")
 	implementation("org.springframework.boot:spring-boot-starter-mail")
@@ -72,6 +74,12 @@ kotlin {
 	}
 }
 
+// Remote Compose alpha26 uses the JVM default charset when serializing text.
+tasks.withType<JavaExec>().configureEach {
+    systemProperty("file.encoding", "UTF-8")
+}
+
 tasks.withType<Test> {
+    systemProperty("file.encoding", "UTF-8")
 	useJUnitPlatform()
 }

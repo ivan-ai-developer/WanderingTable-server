@@ -15,10 +15,12 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import ru.gohasoft.wanderingtable.controllers.dto.ChangePasswordRequest
 import ru.gohasoft.wanderingtable.controllers.dto.EventResponse
 import ru.gohasoft.wanderingtable.controllers.dto.PageResponse
 import ru.gohasoft.wanderingtable.controllers.dto.RegisterDeviceRequest
 import ru.gohasoft.wanderingtable.controllers.dto.UnregisterDeviceRequest
+import ru.gohasoft.wanderingtable.controllers.dto.UpdateAvatarRequest
 import ru.gohasoft.wanderingtable.controllers.dto.UpdateNameRequest
 import ru.gohasoft.wanderingtable.controllers.dto.UpdateRolesRequest
 import ru.gohasoft.wanderingtable.controllers.dto.UserDeviceResponse
@@ -28,6 +30,8 @@ import ru.gohasoft.wanderingtable.controllers.dto.UserStatsResponse
 import ru.gohasoft.wanderingtable.controllers.dto.toResponse
 import ru.gohasoft.wanderingtable.controllers.utils.getCurrentObjectId
 import ru.gohasoft.wanderingtable.database.model.ObjectId
+import ru.gohasoft.wanderingtable.database.model.event.EventStatus
+import ru.gohasoft.wanderingtable.service.AccountService
 import ru.gohasoft.wanderingtable.service.GameEventService
 import ru.gohasoft.wanderingtable.service.StatsService
 import ru.gohasoft.wanderingtable.service.UserDeviceService
@@ -36,6 +40,7 @@ import ru.gohasoft.wanderingtable.service.UserService
 @RestController
 @RequestMapping("/users")
 class UserController(
+    private val accountService: AccountService,
     private val userService: UserService,
     private val gameEventService: GameEventService,
     private val statsService: StatsService,
@@ -46,10 +51,11 @@ class UserController(
     @GetMapping("/{id}/games")
     fun gameHistory(
         @PathVariable id: String,
-        @PageableDefault(size = 20, sort = ["startsAt"], direction = Sort.Direction.DESC)
+        @RequestParam(required = false) status: EventStatus?,
+        @PageableDefault(size = 20, sort = ["startsAt", "id"], direction = Sort.Direction.DESC)
         pageable: Pageable
     ): PageResponse<EventResponse> =
-        gameEventService.history(ObjectId(id), pageable).toResponse { it.toResponse() }
+        gameEventService.history(ObjectId(id), status, pageable).toResponse { it.toResponse() }
 
     /**
      * Поиск участника по email — для выдачи ролей: [updateRoles] работает по id, а заведующий
@@ -68,8 +74,27 @@ class UserController(
         val userId = getCurrentObjectId()
         return UserProfileResponse(
             user = userService.requireById(userId).toResponse(),
-            stats = statsService.statsOf(userId).toResponse()
+            stats = statsService.statsOf(userId).toResponse(),
+            avatarBase64 = accountService.avatar(userId)
         )
+    }
+
+    @PatchMapping("/me/avatar")
+    fun updateAvatar(@Valid @RequestBody body: UpdateAvatarRequest): UserProfileResponse {
+        accountService.updateAvatar(getCurrentObjectId(), body.imageBase64)
+        return me()
+    }
+
+    @PatchMapping("/me/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun changePassword(@Valid @RequestBody body: ChangePasswordRequest) {
+        accountService.changePassword(getCurrentObjectId(), body.currentPassword, body.newPassword)
+    }
+
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun deleteAccount() {
+        accountService.deleteAccount(getCurrentObjectId())
     }
 
     /** Сыграно, побед и топ-5 любимых игр — считается запросами, а не хранится в `User`. */

@@ -5,6 +5,7 @@ import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
+import ru.gohasoft.wanderingtable.database.model.event.EventStatus
 import ru.gohasoft.wanderingtable.database.model.event.GameEvent
 import java.time.Instant
 
@@ -33,10 +34,15 @@ interface GameEventRepository : JpaRepository<GameEvent, String> {
     @Query(
         """
         select ge from GameEvent ge
-         where ge.id in (
+         where (:status is null or ge.status = :status)
+           and ge.id in (
             select p.eventId from EventParticipant p where p.userId = :userId
          )
         """
     )
-    fun findByParticipant(@Param("userId") userId: String, pageable: Pageable): Page<GameEvent>
+    fun findByParticipant(
+        @Param("userId") userId: String,
+        @Param("status") status: EventStatus?,
+        pageable: Pageable
+    ): Page<GameEvent>
 }

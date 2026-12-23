@@ -50,6 +50,7 @@ class UserService(
     @PreAuthorize("hasRole('CLUB_MANAGER')")
     @Transactional
     fun updateRoles(actorId: ObjectId, targetUserId: ObjectId, roles: Set<Role>): User {
+        userRepository.lockManagers()
         val target = requireById(targetUserId)
 
         // PLAYER — базовая роль участника клуба: без неё пользователь не смог бы даже
