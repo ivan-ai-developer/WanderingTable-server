@@ -2,7 +2,11 @@ package ru.gohasoft.wanderingtable
 
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.DefaultApplicationArguments
+import org.springframework.transaction.annotation.Transactional
 import ru.gohasoft.wanderingtable.database.model.Role
+import ru.gohasoft.wanderingtable.service.NewsContentMigration
 import ru.gohasoft.wanderingtable.support.IntegrationTestBase
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -10,6 +14,54 @@ import java.util.Base64
 import javax.imageio.ImageIO
 
 class NewsNoteIntegrationTest : IntegrationTestBase() {
+
+    @Autowired
+    private lateinit var contentMigration: NewsContentMigration
+
+    @Test
+    fun `long news content survives publishing with a cover and editing`() {
+        val author = registerWithRoles("long-news@example.com", Role.NEWS_CREATOR)
+        val content = "Я".repeat(1_129)
+        val created = postJson(
+            "/notes",
+            mapOf("title" to "Анонс", "content" to content, "imageBase64" to jpeg(4)),
+            author.accessToken
+        )
+        assertThat(created.response.status).isEqualTo(200)
+        assertThat(created.readField("content")).isEqualTo(content)
+        assertThat(getJson("/notes").jsonTree().get("content").get(0).get("content").asString())
+            .isEqualTo(content)
+
+        val edited = "Изменения\n$content\nКонец"
+        val updated = postJson(
+            "/notes",
+            mapOf("id" to created.readField("id"), "title" to "Анонс", "content" to edited),
+            author.accessToken
+        )
+        assertThat(updated.response.status).isEqualTo(200)
+        val item = getJson("/notes/my", author.accessToken).jsonTree().get("content").get(0)
+        assertThat(item.get("content").asString()).isEqualTo(edited)
+        assertThat(item.get("imageUrl").asString()).isEqualTo(created.readField("imageUrl"))
+    }
+
+    @Test
+    @Transactional
+    fun `migration keeps legacy notes and can run again after a long post`() {
+        jdbcTemplate.execute("alter table notes alter column content type varchar(255)")
+        val original = "Я".repeat(255)
+        jdbcTemplate.update(
+            "insert into notes (id, title, content, created_at, owner_id) values ('old', 'News', ?, now(), 'owner')",
+            original
+        )
+        fun storedContent() = jdbcTemplate.queryForObject("select content from notes where id = 'old'", String::class.java)
+
+        contentMigration.run(DefaultApplicationArguments())
+        assertThat(storedContent()).isEqualTo(original)
+        val extended = original + "!"
+        jdbcTemplate.update("update notes set content = ? where id = 'old'", extended)
+        contentMigration.run(DefaultApplicationArguments())
+        assertThat(storedContent()).isEqualTo(extended)
+    }
 
     /** Регрессия: путь создания заметки падал — в `findById` уходил null. */
     @Test
