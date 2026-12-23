@@ -4,7 +4,10 @@ import jakarta.validation.Valid
 import org.springframework.data.domain.Pageable
 import org.springframework.data.domain.Sort
 import org.springframework.data.web.PageableDefault
+import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import ru.gohasoft.wanderingtable.controllers.dto.CreateRegularGameRequest
 import ru.gohasoft.wanderingtable.controllers.dto.EventMemberResponse
+import ru.gohasoft.wanderingtable.database.repository.UserAvatarRepository
 import ru.gohasoft.wanderingtable.database.repository.UserRepository
 import ru.gohasoft.wanderingtable.database.repository.GameResultRepository
 import ru.gohasoft.wanderingtable.controllers.dto.EventResponse
@@ -37,6 +41,7 @@ class EventController(
     private val clubTables: ClubTableService,
     private val eventService: EventService,
     private val users: UserRepository,
+    private val avatars: UserAvatarRepository,
     private val results: GameResultRepository,
     private val gameEventService: GameEventService
 ) {
@@ -73,14 +78,25 @@ class EventController(
         val participants = eventService.participantIds(eventId)
         val ids = participants.toSet() + event.creatorId.value
         val records = results.records(ids, event.gameId.value).associateBy { it.userId }
+        val avatarOwners = avatars.findOwnerIds(ids)
         val members = users.findAllById(ids).map { user ->
             val record = records[user.id.value]
             EventMemberResponse(
                 user.id.value, user.name, record?.wins ?: 0,
-                record?.gameWins ?: 0, record?.gamePlays ?: 0
+                record?.gameWins ?: 0, record?.gamePlays ?: 0,
+                hasAvatar = user.id.value in avatarOwners
             )
         }
         return event.toResponse(participants, clubTables.forEvent(event)).copy(members = members)
+    }
+
+    @GetMapping("/{id}/members/{userId}/avatar")
+    fun memberAvatar(@PathVariable id: String, @PathVariable userId: String): ResponseEntity<ByteArray> {
+        val avatar = avatars.findForEvent(id, userId) ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.ok()
+            .contentType(MediaType.IMAGE_JPEG)
+            .cacheControl(CacheControl.noStore())
+            .body(avatar.jpeg)
     }
 
     @PostMapping("/{id}/join")

@@ -33,7 +33,8 @@ data class EventMemberResponse(
     val name: String,
     val wins: Long,
     val gameWins: Long,
-    val gamePlays: Long
+    val gamePlays: Long,
+    val hasAvatar: Boolean
 )
 
 /**

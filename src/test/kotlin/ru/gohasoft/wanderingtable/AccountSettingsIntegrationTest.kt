@@ -20,7 +20,7 @@ class AccountSettingsIntegrationTest : ClubFixtures() {
     }
 
     @Test
-    fun `only the owner gets the avatar and an invalid replacement keeps the last image`() {
+    fun `the profile contains only its own avatar and invalid replacement keeps the last image`() {
         val token = registerWithRoles("alice@example.com").accessToken
         val other = registerWithRoles("bob@example.com").accessToken
         fun upload(image: String) = patchJson("/users/me/avatar", mapOf("imageBase64" to image), token)
@@ -32,6 +32,41 @@ class AccountSettingsIntegrationTest : ClubFixtures() {
         assertThat(upload("A".repeat(350000)).response.status).isEqualTo(413)
         assertThat(getJson("/users/me", token).readField("avatarBase64")).isEqualTo(next)
         assertThat(getJson("/users/me", other).response.contentAsString).doesNotContain(next)
+    }
+
+    @Test
+    fun `event details advertise photos without embedding them and restrict downloads to the roster`() {
+        val host = registerWithRoles("host@example.com")
+        val guest = registerWithRoles("guest@example.com")
+        val viewer = registerWithRoles("viewer@example.com")
+        val id = createRegularGame(createGame(), host)
+        val path = "/events/$id"
+        fun avatar(user: AuthenticatedUser) = "$path/members/${user.id}/avatar"
+        fun upload(user: AuthenticatedUser, size: Int) {
+            val result = patchJson("/users/me/avatar", mapOf("imageBase64" to jpeg(size)), user.accessToken)
+            assertThat(result.response.status).isEqualTo(200)
+        }
+        upload(host, 12)
+        upload(viewer, 15)
+        assertThat(postJson("$path/join", emptyMap<String, String>(), guest.accessToken).response.status).isEqualTo(200)
+
+        val detail = getJson(path, viewer.accessToken)
+        val members = detail.jsonTree().get("members").associateBy { it.get("id").asString() }
+        assertThat(members.getValue(host.id).get("hasAvatar").asBoolean()).isTrue()
+        assertThat(members.getValue(guest.id).get("hasAvatar").asBoolean()).isFalse()
+        assertThat(detail.response.contentAsString).doesNotContain("avatarBase64", jpeg(12))
+        assertThat(getJson(avatar(host)).response.status).isEqualTo(401)
+        assertThat(getJson(avatar(guest), viewer.accessToken).response.status).isEqualTo(404)
+        assertThat(getJson(avatar(viewer), host.accessToken).response.status).isEqualTo(404)
+        val photo = getJson(avatar(host), viewer.accessToken).response
+        assertThat(photo.contentType).isEqualTo("image/jpeg")
+        assertThat(photo.contentAsByteArray).isEqualTo(Base64.getDecoder().decode(jpeg(12)))
+
+        upload(guest, 20)
+        assertThat(getJson(avatar(guest), viewer.accessToken).response.contentAsByteArray)
+            .isEqualTo(Base64.getDecoder().decode(jpeg(20)))
+        assertThat(deleteJson("$path/leave", guest.accessToken).response.status).isEqualTo(204)
+        assertThat(getJson(avatar(guest), viewer.accessToken).response.status).isEqualTo(404)
     }
 
     @Test
