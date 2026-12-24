@@ -5,3 +5,5 @@ plugins {
 }
 
 rootProject.name = "wanderingtable"
+
+include(":remote-ui")

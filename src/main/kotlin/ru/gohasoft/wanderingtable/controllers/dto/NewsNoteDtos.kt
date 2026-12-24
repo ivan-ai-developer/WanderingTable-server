@@ -14,6 +14,8 @@ data class NewsNoteRequest(
     val content: String,
     val imageBase64: String? = null,
     val removeImage: Boolean = false,
+    val cardDocumentId: String? = null,
+    val removeCard: Boolean = false,
 )
 
 data class NewsNoteResponse(
@@ -23,6 +25,7 @@ data class NewsNoteResponse(
     val createdAt: Instant,
     val ownerId: String,
     val imageUrl: String?,
+    val cardDocumentId: String?,
 )
 
 fun NewsNote.toResponse() = NewsNoteResponse(
@@ -31,5 +34,6 @@ fun NewsNote.toResponse() = NewsNoteResponse(
     content = content,
     createdAt = createdAt,
     ownerId = ownerId.value,
+    cardDocumentId = cardDocumentId,
     imageUrl = imageRevision?.let { "notes/${id.value}/image?v=$it" },
 )

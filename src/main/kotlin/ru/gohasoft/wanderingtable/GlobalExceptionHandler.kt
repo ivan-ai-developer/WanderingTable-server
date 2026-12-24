@@ -12,6 +12,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.server.ResponseStatusException
+import org.springframework.web.servlet.resource.NoResourceFoundException
 import ru.gohasoft.wanderingtable.controllers.dto.ErrorResponse
 
 /**
@@ -60,6 +61,10 @@ class GlobalExceptionHandler {
         val status = HttpStatus.valueOf(e.statusCode.value())
         return respond(status, listOf(e.reason ?: status.reasonPhrase))
     }
+
+    @ExceptionHandler(NoResourceFoundException::class)
+    fun handleMissingResource(): ResponseEntity<ErrorResponse> =
+        respond(HttpStatus.NOT_FOUND, listOf("Resource not found."))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(e: Exception): ResponseEntity<ErrorResponse> {

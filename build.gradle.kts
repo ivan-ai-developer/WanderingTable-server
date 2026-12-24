@@ -31,6 +31,7 @@ repositories {
 }
 
 dependencies {
+	implementation(project(":remote-ui"))
 	implementation("androidx.compose.remote:remote-creation-jvm:1.0.0-alpha26")
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 	implementation("org.springframework.boot:spring-boot-starter-web")
@@ -82,4 +83,31 @@ tasks.withType<JavaExec>().configureEach {
 tasks.withType<Test> {
     systemProperty("file.encoding", "UTF-8")
 	useJUnitPlatform()
+}
+
+tasks.register<JavaExec>("generateSupportLayout") {
+    group = "remote ui"
+    description = "Compile the local Kotlin support layout into JSON for review"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("ru.gohasoft.wanderingtable.remoteui.SupportLayoutKt")
+    val output = layout.buildDirectory.file("remote-ui/support/layout.json")
+    outputs.file(output)
+    args(output.get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("generateNewsCard") {
+    group = "remote ui"
+    description = "Build the example news component, dictionaries and Android test fixtures"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("ru.gohasoft.wanderingtable.remoteui.NewsCardLayoutKt")
+    val output = layout.buildDirectory.dir("remote-ui/news-card")
+    outputs.dir(output)
+    args(output.get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("remoteUi") {
+    group = "remote ui"
+    description = "Validate, upload or publish a Remote UI draft (use --args=help)"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("ru.gohasoft.wanderingtable.remoteui.RemoteUiCliKt")
 }

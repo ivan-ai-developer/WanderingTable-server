@@ -14,6 +14,8 @@ import ru.gohasoft.wanderingtable.database.model.Role
 import ru.gohasoft.wanderingtable.database.model.nowTruncated
 import ru.gohasoft.wanderingtable.database.repository.NewsNoteImageRepository
 import ru.gohasoft.wanderingtable.database.repository.NewsNoteRepository
+import ru.gohasoft.wanderingtable.database.repository.RemoteUiStore
+import ru.gohasoft.wanderingtable.remoteui.checkDocumentId
 
 @Service
 class NewsNoteService(
@@ -21,6 +23,7 @@ class NewsNoteService(
     private val images: NewsNoteImageRepository,
     private val userService: UserService,
     private val publisher: ApplicationEventPublisher,
+    private val remoteUi: RemoteUiStore,
 ) {
 
     /** Лента новостей клуба — читается без авторизации. */
@@ -41,6 +44,8 @@ class NewsNoteService(
         content: String,
         imageBase64: String?,
         removeImage: Boolean,
+        cardDocumentId: String?,
+        removeCard: Boolean,
     ): NewsNote {
         val note = if (id == null) {
             if (!userService.requireById(actorId).hasRole(Role.NEWS_CREATOR)) {
@@ -54,13 +59,24 @@ class NewsNoteService(
         if (imageBase64 != null && removeImage) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot replace and remove an image together.")
         }
+        val cardId = when {
+            cardDocumentId != null -> validateRemoteUi {
+                require(!removeCard) { "Cannot replace and remove a card together." }
+                checkDocumentId(cardDocumentId)
+                require(remoteUi.isPublishedComponent(cardDocumentId)) { "Expected a published card component." }
+                cardDocumentId
+            }
+            removeCard -> null
+            // Clients predating Remote UI omit these fields when editing a note.
+            else -> note.cardDocumentId
+        }
         val jpeg = imageBase64?.let(::decodeNewsImage)
         val revision = when {
             jpeg != null -> ObjectId.get().value
             removeImage -> null
             else -> note.imageRevision
         }
-        val saved = newsNoteRepository.save(note.copy(imageRevision = revision))
+        val saved = newsNoteRepository.save(note.copy(imageRevision = revision, cardDocumentId = cardId))
         if (jpeg != null) {
             images.save(NewsNoteImage(saved.id.value, jpeg))
         } else if (removeImage && note.imageRevision != null) {

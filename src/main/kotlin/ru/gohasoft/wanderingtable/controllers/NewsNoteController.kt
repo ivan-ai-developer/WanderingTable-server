@@ -69,6 +69,8 @@ class NewsNoteController(
             content = body.content,
             imageBase64 = body.imageBase64,
             removeImage = body.removeImage,
+            cardDocumentId = body.cardDocumentId,
+            removeCard = body.removeCard,
         ).toResponse()
 
     @DeleteMapping("/{id}")

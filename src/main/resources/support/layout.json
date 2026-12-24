@@ -1,0 +1,52 @@
+{
+  "version" : 1,
+  "root" : {
+    "type" : "column",
+    "align" : "center",
+    "children" : [ {
+      "type" : "image",
+      "source" : {
+        "name" : "headset.png"
+      },
+      "description" : {
+        "key" : "image",
+        "parameters" : [ ]
+      },
+      "width" : 224,
+      "height" : 168
+    }, {
+      "type" : "text",
+      "text" : {
+        "key" : "heading",
+        "parameters" : [ ]
+      },
+      "size" : 24,
+      "weight" : "bold",
+      "color" : "onSurface",
+      "align" : "center",
+      "top" : 24,
+      "bottom" : 0
+    }, {
+      "type" : "text",
+      "text" : {
+        "key" : "description",
+        "parameters" : [ "phone" ]
+      },
+      "size" : 16,
+      "weight" : "normal",
+      "color" : "onSurfaceVariant",
+      "align" : "center",
+      "top" : 12,
+      "bottom" : 24
+    }, {
+      "type" : "button",
+      "label" : {
+        "key" : "call",
+        "parameters" : [ ]
+      },
+      "action" : "dial",
+      "background" : "secondary",
+      "color" : "onSecondary"
+    } ]
+  }
+}
