@@ -4,7 +4,7 @@ import java.io.File
 
 /** A self-contained, non-interactive card. The Android host owns navigation to the post. */
 internal fun newsCardLayout() = layout(Align.start) {
-    text(string("title"), 20, weight = Weight.bold, align = Align.start, bottom = 8)
+    text(string("title"), 28, weight = Weight.bold, align = Align.center, bottom = 16)
     text(string("excerpt"), 16, color = ColorToken.onSurfaceVariant, align = Align.start)
 }
 
