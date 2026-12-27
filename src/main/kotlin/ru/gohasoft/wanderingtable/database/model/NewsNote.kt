@@ -16,4 +16,5 @@ data class NewsNote(
     val ownerId: ObjectId,
     val imageRevision: String? = null,
     @Column(length = 64) val cardDocumentId: String? = null,
+    @Column(length = 64) val detailDocumentId: String? = null,
 )

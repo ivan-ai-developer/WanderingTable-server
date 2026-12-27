@@ -119,10 +119,42 @@ internal class RemoteUiService(
             document.draft = RemoteUiCodec.encode(snapshot)
         }
 
+    private fun requireIndependent(document: RemoteUiDocument) {
+        if (document.detailFor != null) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Publish or roll back the parent news instead.")
+        }
+    }
+
+    private fun publishDetail(id: String, actor: String, input: DetailUpload): RemoteUiDocument {
+        validateRemoteUi {
+            checkDocumentId(input.id)
+            require(input.id == "$id-detail") { "Unexpected detail id." }
+        }
+        val detail = owned(input.id, actor, lock = true)
+        checkVersion(detail, input.tag)
+        requireComponent(detail)
+        if (detail.detailFor != id && (detail.detailFor != null || detail.activeRevision != null)) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Detail component already in use.")
+        }
+        val previous = active(detail)
+        if (previous?.inputs?.binary != input.binary) {
+            val draft = RemoteUiCodec.decode(detail.draft)
+            if (draft.revisions().binary != input.binary) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "Unexpected detail variants.")
+            }
+            publishBinaries(detail, draft, previous)
+            detail.detailFor = id
+            detail.editVersion++
+        }
+        return detail
+    }
+
     fun publishNews(id: String, actor: String, match: String?, input: NewsUpload): NewsPublicationResponse {
         val document = owned(id, actor, lock = true)
         checkVersion(document, match)
         requireComponent(document)
+        requireIndependent(document)
+        validateRemoteUi { require(input.detail == null || !input.removeDetail) { "Conflicting detail options." } }
         val previous = active(document)
         val sameCard = previous?.inputs?.binary == input.binary
         val draft = if (sameCard) null else RemoteUiCodec.decode(document.draft).also {
@@ -131,18 +163,23 @@ internal class RemoteUiService(
             }
         }
         val current = document.newsSnapshotId?.let(store::news)
+        val detail = input.detail?.let { publishDetail(id, actor, it) }
+        val detailId = if (input.removeDetail) null else detail?.id ?: current?.detailDocumentId
+        val detailRevision = if (input.removeDetail) null else detail?.activeRevision ?: current?.detailRevision
         val request = NewsNoteRequest(current?.noteId, input.title, input.content)
         validateRemoteUi {
             require(validator.validate(request).isEmpty()) { "Invalid news fields." }
         }
         val jpeg = input.imageBase64?.let(::decodeNewsImage)
-        val note = news.syncPublication(ObjectId(actor), id, current, input.title, input.content, jpeg)
+        val note = news.syncPublication(ObjectId(actor), id, current, input.title, input.content, jpeg, detailId)
         val sameNote = current != null && current.title == note.title && current.content == note.content &&
-            current.jpeg.contentEquals(jpeg)
+            current.jpeg.contentEquals(jpeg) && current.detailDocumentId == detailId &&
+            current.detailRevision == detailRevision
         if (sameCard && sameNote) return NewsPublicationResponse(describe(document), note.id.value, false)
 
         if (!sameNote) {
-            val snapshot = RemoteUiNews(noteId = note.id.value, title = note.title, content = note.content, jpeg = jpeg)
+            val snapshot = RemoteUiNews(noteId = note.id.value, title = note.title, content = note.content,
+                jpeg = jpeg, detailDocumentId = detailId, detailRevision = detailRevision)
             store.insert(snapshot)
             document.newsSnapshotId = snapshot.id
         }
@@ -158,6 +195,7 @@ internal class RemoteUiService(
 
     fun publish(id: String, actor: String, match: String?): RemoteUiDraftResponse =
         change(id, actor, match) { document ->
+            requireIndependent(document)
             val draft = RemoteUiCodec.decode(document.draft)
             if (draft.formatVersion == null) {
                 throw ResponseStatusException(HttpStatus.CONFLICT, "Upload Remote Compose variants before publishing.")
@@ -167,12 +205,23 @@ internal class RemoteUiService(
 
     fun rollback(id: String, actor: String, match: String?, revision: String): RemoteUiDraftResponse =
         change(id, actor, match) { document ->
+            requireIndependent(document)
             val manifest = RemoteUiCodec.manifest(store.manifest(document.id, revision) ?: missing())
             manifest.newsSnapshotId?.let { snapshotId ->
                 val target = store.news(snapshotId)
                 val current = store.news(checkNotNull(document.newsSnapshotId))
                 check(target.noteId == current.noteId)
-                news.syncPublication(ObjectId(actor), id, current, target.title, target.content, target.jpeg)
+                target.detailDocumentId?.let { detailId ->
+                    val detail = owned(detailId, actor, lock = true)
+                    val version = checkNotNull(target.detailRevision)
+                    if (detail.detailFor != id || store.manifest(detailId, version) == null) throw missing()
+                    if (detail.activeRevision != version) {
+                        detail.activeRevision = version
+                        detail.editVersion++
+                    }
+                }
+                news.syncPublication(ObjectId(actor), id, current, target.title, target.content, target.jpeg,
+                    target.detailDocumentId)
                 document.newsSnapshotId = snapshotId
             }
             // Keep any uncommitted edits intact. Rollback never renders or rewrites history.

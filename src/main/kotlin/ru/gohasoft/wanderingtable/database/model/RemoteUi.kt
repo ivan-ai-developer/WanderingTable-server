@@ -23,6 +23,8 @@ class RemoteUiNews(
     @Column(nullable = false) val title: String,
     @Column(nullable = false, columnDefinition = "text") val content: String,
     val jpeg: ByteArray?,
+    @Column(length = 64) val detailDocumentId: String? = null,
+    val detailRevision: String? = null,
 )
 
 /** One lock per document. The edit version covers both the draft and the active pointer. */
@@ -37,6 +39,7 @@ class RemoteUiDocument(
     var editVersion: Long = 1,
     // Independent of activeRevision: a standalone card release must not lose the bound note.
     var newsSnapshotId: String? = null,
+    @Column(length = 64) var detailFor: String? = null,
 )
 
 @Entity

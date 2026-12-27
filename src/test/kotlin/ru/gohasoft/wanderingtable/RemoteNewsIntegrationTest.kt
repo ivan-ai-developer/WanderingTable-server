@@ -48,27 +48,53 @@ class RemoteNewsIntegrationTest : IntegrationTestBase() {
     private fun note(id: String) = getJson("/notes").jsonTree().path("content").single { it.path("id").asString() == id }
     private fun create(actor: String = token) = assertEquals(200, postJson("$path?kind=COMPONENT", emptyMap<String, String>(), actor).response.status)
 
-    private fun stage(version: Int, cards: Map<String, ByteArray>, actor: String = token) {
-        val data = VariantUpload("summer", "COMPONENT", "1.1.0", cards.mapValues { (_, bytes) ->
+    private fun stage(version: Int, cards: Map<String, ByteArray>, actor: String = token, id: String = "summer") {
+        val data = VariantUpload(id, "COMPONENT", "1.1.0", cards.mapValues { (_, bytes) ->
             VariantInput(bytes.digest(), Base64.getEncoder().encodeToString(bytes))
         })
-        val result = mockMvc.perform(put("$path/variants").header("Authorization", "Bearer $actor")
+        val result = mockMvc.perform(put("/remote-ui/$id/variants").header("Authorization", "Bearer $actor")
             .header("If-Match", "\"draft-$version\"").contentType(MediaType.APPLICATION_JSON).content(json(data))).andReturn()
         assertEquals(200, result.response.status)
     }
 
     private fun publish(
         version: Int?, cards: Map<String, ByteArray> = original, text: String = "Text", image: ByteArray? = null,
-        actor: String = token, status: Int = 200, title: String = "Title",
+        actor: String = token, status: Int = 200, title: String = "Title", detail: DetailUpload? = null,
     ): tools.jackson.databind.JsonNode {
         val data = NewsUpload(BinaryIndex("1.1.0", cards.mapValues { it.value.digest() }), title, text,
-            image?.let { Base64.getEncoder().encodeToString(it) })
+            image?.let { Base64.getEncoder().encodeToString(it) }, detail)
         val result = mockMvc.perform(post("$path/publish-news")
             .header("Authorization", "Bearer $actor")
             .apply { version?.let { header("If-Match", "\"draft-$it\"") } }
             .contentType(MediaType.APPLICATION_JSON).content(json(data))).andReturn()
         assertEquals(status, result.response.status, result.response.contentAsString.take(200))
         return if (status == 200) result.jsonTree() else objectMapper.createObjectNode()
+    }
+
+    @Test
+    fun `detail changes and rollback keep a single note and push`() {
+        create()
+        stage(1, original)
+        assertEquals(200, postJson("$path-detail?kind=COMPONENT", emptyMap<String, String>(), token).response.status)
+        stage(1, original, id = "summer-detail")
+        fun detail(version: Int, bytes: Map<String, ByteArray>) =
+            DetailUpload("summer-detail", "\"draft-$version\"", BinaryIndex("1.1.0", bytes.mapValues { it.value.digest() }))
+        publish(2, detail = detail(1, original), status = 412)
+        val first = publish(2, detail = detail(2, original))
+        val revision = first.path("document").path("activeRevision").asString()
+        val item = note(first.path("newsId").asString())
+        assertEquals("summer", item.path("cardDocumentId").asString())
+        assertEquals("summer-detail", item.path("detailDocumentId").asString())
+        publish(3, detail = detail(3, original))
+        stage(3, updated, id = "summer-detail")
+        publish(3, detail = detail(4, updated))
+        fun read() = getJson("$path-detail?language=ru", token).response.contentAsByteArray
+        assertContentEquals(updated["ru-light"], read())
+        val result = mockMvc.perform(post("$path/rollback?revision=$revision")
+            .header("Authorization", "Bearer $token").header("If-Match", "\"draft-4\"")).andReturn()
+        assertEquals(200, result.response.status)
+        assertContentEquals(original["ru-light"], read())
+        assertEquals(1, sender.sent.size)
     }
 
     @Test

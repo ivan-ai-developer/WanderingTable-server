@@ -47,25 +47,29 @@ class NewsNoteService(
         removeImage: Boolean,
         cardDocumentId: String?,
         removeCard: Boolean,
+        detailDocumentId: String? = null,
+        removeDetail: Boolean = false,
     ): NewsNote {
         val note = editableOrNew(actorId, id, title, content)
 
         if (imageBase64 != null && removeImage) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot replace and remove an image together.")
         }
-        val cardId = when {
-            cardDocumentId != null -> validateRemoteUi {
-                require(!removeCard) { "Cannot replace and remove a card together." }
-                checkDocumentId(cardDocumentId)
-                require(remoteUi.isPublishedComponent(cardDocumentId)) { "Expected a published card component." }
-                cardDocumentId
+        fun resolve(id: String?, remove: Boolean, existing: String?): String? = when {
+            id != null -> validateRemoteUi {
+                require(!remove) { "Cannot replace and remove a component together." }
+                checkDocumentId(id)
+                require(remoteUi.isPublishedComponent(id)) { "Expected a published component." }
+                id
             }
-            removeCard -> null
-            // Clients predating Remote UI omit these fields when editing a note.
-            else -> note.cardDocumentId
+            remove -> null
+            else -> existing
         }
+        val cardId = resolve(cardDocumentId, removeCard, note.cardDocumentId)
+        val detailId = resolve(detailDocumentId, removeDetail, note.detailDocumentId)
+        validateRemoteUi { require(detailId == null || detailId != cardId) { "Expected distinct components." } }
         return persist(
-            note.copy(title = title, content = content), id == null, cardId,
+            note.copy(title = title, content = content, detailDocumentId = detailId), id == null, cardId,
             imageBase64?.let(::decodeNewsImage), removeImage,
         )
     }
@@ -73,22 +77,22 @@ class NewsNoteService(
     /** Called under the document lock. Never select a note by its (non-unique) cardDocumentId. */
     internal fun syncPublication(
         actorId: ObjectId, cardId: String, previous: RemoteUiNews?,
-        title: String, content: String, jpeg: ByteArray?,
+        title: String, content: String, jpeg: ByteArray?, detailId: String?,
     ): NewsNote {
         val note = editableOrNew(actorId, previous?.noteId, title, content)
         if (previous != null) {
             val currentImage = note.imageRevision?.let { getImage(note.id.value, it) }
-            if (note.cardDocumentId != cardId || note.title != previous.title ||
+            if (note.cardDocumentId != cardId || note.detailDocumentId != previous.detailDocumentId || note.title != previous.title ||
                 note.content != previous.content || !currentImage.contentEquals(previous.jpeg)
             ) {
                 throw ResponseStatusException(HttpStatus.CONFLICT, "The linked note was edited separately.")
             }
-            if (title == note.title && content == note.content && jpeg.contentEquals(currentImage)) return note
+            if (detailId == note.detailDocumentId && title == note.title && content == note.content && jpeg.contentEquals(currentImage)) return note
         }
         // The enclosing transaction verifies and activates this component before commit.
         val changedImage = !jpeg.contentEquals(previous?.jpeg)
         return persist(
-            note.copy(title = title, content = content), previous == null, cardId,
+            note.copy(title = title, content = content, detailDocumentId = detailId), previous == null, cardId,
             jpeg?.takeIf { changedImage }, removeImage = changedImage && jpeg == null,
         )
     }

@@ -16,11 +16,15 @@ internal val componentKeys = setOf("en-light", "en-dark", "ru-light", "ru-dark")
 
 internal data class BinaryIndex(val formatVersion: String, val variants: Map<String, String>)
 internal data class VariantInput(val sha256: String, val data: String? = null)
+internal data class DetailUpload(val id: String, val tag: String, val binary: BinaryIndex)
+
 internal data class NewsUpload(
     val binary: BinaryIndex,
     val title: String,
     val content: String,
     val imageBase64: String? = null,
+    val detail: DetailUpload? = null,
+    val removeDetail: Boolean = false,
 ) {
     companion object {
         const val MAX_BYTES = 3 * 1024 * 1024
@@ -36,7 +40,7 @@ internal data class NewsUpload(
 private fun uploadMapper(maxString: Int): JsonMapper {
     val factory = JsonFactory.builder()
         .streamReadConstraints(
-            StreamReadConstraints.builder().maxNestingDepth(4).maxNameLength(64).maxTokenCount(64)
+            StreamReadConstraints.builder().maxNestingDepth(5).maxNameLength(64).maxTokenCount(64)
                 .maxStringLength(maxString).build()
         ).build()
     return JsonMapper.builder(factory)
