@@ -1,6 +1,10 @@
 package ru.gohasoft.wanderingtable
 
 import org.junit.jupiter.api.Test
+import org.springframework.transaction.support.TransactionTemplate
+import ru.gohasoft.wanderingtable.database.repository.RemoteUiStore
+import ru.gohasoft.wanderingtable.remoteui.*
+import tools.jackson.databind.json.JsonMapper
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.authority.SimpleGrantedAuthority
@@ -35,12 +39,17 @@ class RemoteUiRestartIntegrationTest {
             try {
                 val (first, live, version) = start().use { app ->
                     val editor = app.getBean(RemoteUiService::class.java)
-                    val initial = assertNotNull(editor.create("support", owner, "SCREEN").activeRevision)
-                    val french = "image=Casque\nheading=Aide\ndescription=Numéro {phone}\ncall=Appeler".toByteArray()
-                    editor.edit("support", owner, "\"draft-1\"", "locales/fr", french)
-                    editor.publish("support", owner, "\"draft-2\"")
+                    val initial = restoreLegacy(
+                        app.getBean(RemoteUiStore::class.java), app.getBean(TransactionTemplate::class.java),
+                        "support", owner
+                    )
+                    val data = VariantUpload("support", "SCREEN", "1.1.0", componentKeys.associateWith { key ->
+                        val bytes = requireNotNull(javaClass.getResource("/remote-ui/support/$key.rc")).readBytes()
+                        VariantInput(bytes.digest(), java.util.Base64.getEncoder().encodeToString(bytes))
+                    })
+                    editor.uploadVariants("support", owner, "\"draft-4\"", JsonMapper().writeValueAsBytes(data))
+                    val draft = editor.publish("support", owner, "\"draft-5\"")
                     val current = app.getBean(RemoteUiReader::class.java).get("support", "fr", true)
-                    val draft = editor.edit("support", owner, "\"draft-3\"", "locales/fr", "heading=Draft".toByteArray())
                     Triple(initial, current.tag to current.bytes, draft)
                 }
                 start().use { app ->
@@ -50,8 +59,13 @@ class RemoteUiRestartIntegrationTest {
                     val restored = reader.get("support", "fr", true)
                     assertEquals(live.first, restored.tag)
                     assertContentEquals(live.second, restored.bytes)
-                    editor.rollback("support", owner, "\"draft-4\"", first)
-                    assertContentEquals(reader.get("support", "en", true).bytes, reader.get("support", "fr", true).bytes)
+                    editor.rollback("support", owner, "\"draft-6\"", first)
+                    assertContentEquals(
+                        requireNotNull(javaClass.getResource("/legacy/support-en-true.rc")).readBytes(),
+                        reader.get("support", "fr", true).bytes
+                    )
+                    editor.rollback("support", owner, "\"draft-7\"", assertNotNull(version.activeRevision))
+                    assertEquals(live.first, reader.get("support", "fr", true).tag)
                 }
             } finally {
                 SecurityContextHolder.clearContext()

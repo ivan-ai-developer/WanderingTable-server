@@ -1,11 +1,16 @@
 package ru.gohasoft.wanderingtable.service
 
+import jakarta.validation.Validator
 import org.springframework.http.HttpStatus
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
+import ru.gohasoft.wanderingtable.controllers.dto.NewsNoteRequest
+import ru.gohasoft.wanderingtable.controllers.dto.NewsPublicationResponse
 import ru.gohasoft.wanderingtable.controllers.dto.RemoteUiDraftResponse
+import ru.gohasoft.wanderingtable.database.model.ObjectId
+import ru.gohasoft.wanderingtable.database.model.RemoteUiNews
 import ru.gohasoft.wanderingtable.database.model.RemoteUiBinary
 import ru.gohasoft.wanderingtable.database.model.RemoteUiDocument
 import ru.gohasoft.wanderingtable.database.model.RemoteUiKind
@@ -51,11 +56,16 @@ internal class RemoteUiReader(private val store: RemoteUiStore, private val supp
 @Service
 @Transactional
 @PreAuthorize("hasRole('CLUB_MANAGER')")
-internal class RemoteUiService(private val store: RemoteUiStore, private val support: SupportDocumentService) {
+internal class RemoteUiService(
+    private val store: RemoteUiStore,
+    private val support: SupportDocumentService,
+    private val news: NewsNoteService,
+    private val validator: Validator,
+) {
     fun create(id: String, actor: String, kind: String): RemoteUiDraftResponse {
         val type = validateRemoteUi {
             checkDocumentId(id)
-            require(id != "support" || kind == "SCREEN") { "support must be SCREEN" }
+            require((id == "support") == (kind == "SCREEN")) { "Only support can be a screen" }
             requireNotNull(RemoteUiKind.entries.find { it.name == kind }) { "kind: expected SCREEN or COMPONENT" }
         }
         if (store.document(id) != null) throw ResponseStatusException(HttpStatus.CONFLICT, "Document already exists.")
@@ -63,7 +73,7 @@ internal class RemoteUiService(private val store: RemoteUiStore, private val sup
         val document = RemoteUiDocument(id, actor, type, RemoteUiCodec.encode(sources))
         // Persist, never merge: the primary key arbitrates concurrent claims on a new id.
         store.create(document)
-        if (id == "support") publishSnapshot(document, sources)
+        if (id == "support") publishBinaries(document, sources, previous = null)
         return describe(document)
     }
 
@@ -78,21 +88,93 @@ internal class RemoteUiService(private val store: RemoteUiStore, private val sup
         return store.history(id, index)
     }
 
-    fun edit(id: String, actor: String, match: String?, path: String, bytes: ByteArray?): RemoteUiDraftResponse =
+    // Do not hold a row lock while receiving the request. Recheck ownership and If-Match
+    // under the document lock before replacing a draft.
+    @Transactional(readOnly = true)
+    fun authorizeVariants(id: String, actor: String, match: String?) {
+        val document = owned(id, actor)
+        checkVersion(document, match)
+        supportPhoneForUpload(document)
+    }
+
+    // Only the reserved screen may opt into the dial action. Never trust a client-supplied kind.
+    private fun supportPhoneForUpload(document: RemoteUiDocument): String? {
+        if (document.id == "support" && document.kind == RemoteUiKind.SCREEN) return support.phone
+        requireComponent(document)
+        return null
+    }
+
+    private fun requireComponent(document: RemoteUiDocument) {
+        validateRemoteUi {
+            require(document.kind == RemoteUiKind.COMPONENT) { "Binary upload requires COMPONENT" }
+        }
+    }
+
+    fun uploadVariants(id: String, actor: String, match: String?, bytes: ByteArray): RemoteUiDraftResponse =
         change(id, actor, match) { document ->
-            val current = RemoteUiCodec.decode(document.draft)
-            val updated = validateRemoteUi {
-                if (bytes == null) current.withoutPart(path) else current.withPart(path, bytes)
+            val phone = supportPhoneForUpload(document)
+            val snapshot = validateRemoteUi {
+                VariantUpload.decode(bytes).resolve(id, active(document), phone, store::binary)
             }
-            document.draft = RemoteUiCodec.encode(updated)
+            document.draft = RemoteUiCodec.encode(snapshot)
         }
 
+    fun publishNews(id: String, actor: String, match: String?, input: NewsUpload): NewsPublicationResponse {
+        val document = owned(id, actor, lock = true)
+        checkVersion(document, match)
+        requireComponent(document)
+        val previous = active(document)
+        val sameCard = previous?.inputs?.binary == input.binary
+        val draft = if (sameCard) null else RemoteUiCodec.decode(document.draft).also {
+            if (it.revisions().binary != input.binary) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "Unexpected card variants.")
+            }
+        }
+        val current = document.newsSnapshotId?.let(store::news)
+        val request = NewsNoteRequest(current?.noteId, input.title, input.content)
+        validateRemoteUi {
+            require(validator.validate(request).isEmpty()) { "Invalid news fields." }
+        }
+        val jpeg = input.imageBase64?.let(::decodeNewsImage)
+        val note = news.syncPublication(ObjectId(actor), id, current, input.title, input.content, jpeg)
+        val sameNote = current != null && current.title == note.title && current.content == note.content &&
+            current.jpeg.contentEquals(jpeg)
+        if (sameCard && sameNote) return NewsPublicationResponse(describe(document), note.id.value, false)
+
+        if (!sameNote) {
+            val snapshot = RemoteUiNews(noteId = note.id.value, title = note.title, content = note.content, jpeg = jpeg)
+            store.insert(snapshot)
+            document.newsSnapshotId = snapshot.id
+        }
+        if (draft != null) {
+            publishBinaries(document, draft, previous, document.newsSnapshotId)
+        } else {
+            // A native-only edit gets its own rollback point, without publishing an unrelated draft.
+            activateBinaries(document, checkNotNull(previous).copy(newsSnapshotId = document.newsSnapshotId))
+        }
+        document.editVersion++
+        return NewsPublicationResponse(describe(document), note.id.value, true)
+    }
+
     fun publish(id: String, actor: String, match: String?): RemoteUiDraftResponse =
-        change(id, actor, match) { document -> publishSnapshot(document, RemoteUiCodec.decode(document.draft)) }
+        change(id, actor, match) { document ->
+            val draft = RemoteUiCodec.decode(document.draft)
+            if (draft.formatVersion == null) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "Upload Remote Compose variants before publishing.")
+            }
+            publishBinaries(document, draft, active(document))
+        }
 
     fun rollback(id: String, actor: String, match: String?, revision: String): RemoteUiDraftResponse =
         change(id, actor, match) { document ->
-            if (store.manifest(document.id, revision) == null) missing()
+            val manifest = RemoteUiCodec.manifest(store.manifest(document.id, revision) ?: missing())
+            manifest.newsSnapshotId?.let { snapshotId ->
+                val target = store.news(snapshotId)
+                val current = store.news(checkNotNull(document.newsSnapshotId))
+                check(target.noteId == current.noteId)
+                news.syncPublication(ObjectId(actor), id, current, target.title, target.content, target.jpeg)
+                document.newsSnapshotId = snapshotId
+            }
             // Keep any uncommitted edits intact. Rollback never renders or rewrites history.
             document.activeRevision = revision
         }
@@ -108,13 +190,17 @@ internal class RemoteUiService(private val store: RemoteUiStore, private val sup
         id: String, actor: String, match: String?, mutation: (RemoteUiDocument) -> Unit
     ): RemoteUiDraftResponse {
         val document = owned(id, actor, lock = true)
+        checkVersion(document, match)
+        mutation(document)
+        document.editVersion++
+        return describe(document)
+    }
+
+    private fun checkVersion(document: RemoteUiDocument, match: String?) {
         if (match == null) throw ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED, "If-Match required.")
         if (match != "\"draft-${document.editVersion}\"") {
             throw ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "Stale edit version.")
         }
-        mutation(document)
-        document.editVersion++
-        return describe(document)
     }
 
     private fun active(document: RemoteUiDocument): ReleaseManifest? = document.activeRevision?.let {
@@ -123,24 +209,42 @@ internal class RemoteUiService(private val store: RemoteUiStore, private val sup
 
     private fun describe(document: RemoteUiDocument) = RemoteUiDraftResponse(
         document.id, document.kind, document.ownerId, document.editVersion, document.activeRevision,
-        RemoteUiCodec.decode(document.draft).revisions(), active(document)?.inputs
+        RemoteUiCodec.decode(document.draft).revisions(), active(document)?.inputs,
+        supportPhone = support.phone.takeIf { document.id == "support" },
     )
 
-    private fun publishSnapshot(document: RemoteUiDocument, sources: RemoteUiSources) {
-        val previous = active(document)
-        val compiled = validateRemoteUi { sources.compile(support.phone, previous) }
-        if (previous != null && previous.inputs == compiled.inputs && previous.renderKey == compiled.renderKey) {
+    private fun publishBinaries(
+        document: RemoteUiDocument, draft: RemoteUiSources, previous: ReleaseManifest?, newsSnapshotId: String? = null,
+    ) {
+        val phone = supportPhoneForUpload(document)
+        val inputs = draft.revisions()
+        val index = checkNotNull(inputs.binary)
+        validateRemoteUi {
+            require(index.formatVersion == ComponentValidation.FORMAT && draft.documents.keys == componentKeys) {
+                "Invalid binary draft"
+            }
+            // Recheck stored drafts under the current policy before making any bytes visible.
+            draft.documents.forEach { (key, bytes) -> ComponentValidation.check(key, bytes, phone) }
+        }
+        if (previous?.inputs?.binary == index) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Already published.")
         }
 
-        fun save(bytes: ByteArray): String = RemoteUiBinary(bytes = bytes).also { store.insert(it) }.id
-        val pairs = compiled.rendered.mapValues { (_, variants) ->
-            BinaryPair(save(variants.getValue(false)), save(variants.getValue(true)))
+        fun save(key: String): String {
+            previous?.matchingBinary(key, index.variants.getValue(key))?.let { return it }
+            return RemoteUiBinary(bytes = draft.documents.getValue(key)).also { store.insert(it) }.id
         }
-        val manifest = ReleaseManifest(compiled.inputs, compiled.renderKey, compiled.reused + pairs)
-        val release = RemoteUiRelease(
-            documentId = document.id, sources = document.draft, manifest = RemoteUiCodec.encode(manifest)
-        )
+        val pairs = listOf("en", "ru").associateWith { language ->
+            BinaryPair(save("$language-light"), save("$language-dark"))
+        }
+        val profile = if (phone == null) "component-alpha26" else "support-alpha26"
+        activateBinaries(document, ReleaseManifest(inputs, profile, pairs, newsSnapshotId))
+    }
+
+    private fun activateBinaries(document: RemoteUiDocument, manifest: ReleaseManifest) {
+        // The released bytes are already stored immutably behind the manifest's binary IDs.
+        val index = RemoteUiCodec.encode(manifest)
+        val release = RemoteUiRelease(documentId = document.id, sources = index.encodeToByteArray(), manifest = index)
         store.insert(release)
         document.activeRevision = release.id
     }

@@ -11,4 +11,11 @@ internal data class RemoteUiDraftResponse(
     val activeRevision: String?,
     val draft: SourceRevisions,
     val active: SourceRevisions?,
+    val supportPhone: String? = null,
+)
+
+internal data class NewsPublicationResponse(
+    val document: RemoteUiDraftResponse,
+    val newsId: String,
+    val changed: Boolean,
 )

@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional
 import ru.gohasoft.wanderingtable.database.model.RemoteUiBinary
 import ru.gohasoft.wanderingtable.database.model.RemoteUiDocument
 import ru.gohasoft.wanderingtable.database.model.RemoteUiKind
+import ru.gohasoft.wanderingtable.database.model.RemoteUiNews
 import ru.gohasoft.wanderingtable.database.model.RemoteUiRelease
 
 @Repository
@@ -14,6 +15,9 @@ class RemoteUiStore(private val db: EntityManager) {
     fun create(document: RemoteUiDocument) = db.persist(document)
     fun insert(release: RemoteUiRelease) = db.persist(release)
     fun insert(binary: RemoteUiBinary) = db.persist(binary)
+
+    fun insert(news: RemoteUiNews) = db.persist(news)
+    fun news(id: String): RemoteUiNews = db.find(RemoteUiNews::class.java, id)
 
     fun document(id: String): RemoteUiDocument? = db.find(RemoteUiDocument::class.java, id)
 

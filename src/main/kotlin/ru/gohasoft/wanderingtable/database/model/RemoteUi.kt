@@ -13,6 +13,18 @@ import java.util.UUID
 
 enum class RemoteUiKind { SCREEN, COMPONENT }
 
+/** Immutable native fallback, shared by releases that change only the card. */
+@Entity
+@Immutable
+@Table(name = "remote_ui_news")
+class RemoteUiNews(
+    @Id val id: String = UUID.randomUUID().toString(),
+    @Column(nullable = false) val noteId: String,
+    @Column(nullable = false) val title: String,
+    @Column(nullable = false, columnDefinition = "text") val content: String,
+    val jpeg: ByteArray?,
+)
+
 /** One lock per document. The edit version covers both the draft and the active pointer. */
 @Entity
 @Table(name = "remote_ui_documents")
@@ -23,6 +35,8 @@ class RemoteUiDocument(
     @Column(nullable = false) var draft: ByteArray,
     var activeRevision: String? = null,
     var editVersion: Long = 1,
+    // Independent of activeRevision: a standalone card release must not lose the bound note.
+    var newsSnapshotId: String? = null,
 )
 
 @Entity

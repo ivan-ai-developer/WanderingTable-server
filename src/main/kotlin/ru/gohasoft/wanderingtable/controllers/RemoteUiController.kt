@@ -7,9 +7,11 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ResponseStatusException
+import ru.gohasoft.wanderingtable.controllers.dto.NewsPublicationResponse
 import ru.gohasoft.wanderingtable.controllers.dto.RemoteUiDraftResponse
 import ru.gohasoft.wanderingtable.controllers.utils.getCurrentObjectId
-import ru.gohasoft.wanderingtable.remoteui.partLimit
+import ru.gohasoft.wanderingtable.remoteui.MAX_UPLOAD_BYTES
+import ru.gohasoft.wanderingtable.remoteui.NewsUpload
 import ru.gohasoft.wanderingtable.service.RemoteUiService
 import ru.gohasoft.wanderingtable.service.validateRemoteUi
 
@@ -34,31 +36,40 @@ internal class RemoteUiController(private val service: RemoteUiService) {
     fun revisions(@PathVariable id: String, @RequestParam(defaultValue = "0") page: String) =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.history(id, actor(), page))
 
-    @PutMapping("/{part:layout|palette}", "/{part:locales|resources}/{name}")
-    fun put(
+    @PutMapping("/variants", consumes = ["application/json"])
+    fun variants(
         @PathVariable id: String,
-        @PathVariable part: String,
-        @PathVariable(required = false) name: String?,
         @RequestHeader(HttpHeaders.IF_MATCH, required = false) match: String?,
         request: HttpServletRequest,
     ): ResponseEntity<RemoteUiDraftResponse> {
-        val path = if (name == null) part else "$part/$name"
-        val limit = validateRemoteUi { partLimit(path) }
+        val user = actor()
+        service.authorizeVariants(id, user, match)
+        val bytes = readBody(request, MAX_UPLOAD_BYTES, "variants")
+        return response(service.uploadVariants(id, user, match, bytes))
+    }
+
+    private fun readBody(request: HttpServletRequest, limit: Int, path: String): ByteArray {
         fun tooLarge(): Nothing = throw ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Too large: $path")
         if (request.contentLengthLong > limit) tooLarge()
         // Also bound chunked requests. Never buffer the request body in a message converter.
         val bytes = request.inputStream.readNBytes(limit + 1)
         if (bytes.size > limit) tooLarge()
-        return response(service.edit(id, actor(), match, path, bytes))
+        return bytes
     }
 
-    @DeleteMapping("/{part:locales|resources}/{name}")
-    fun delete(
+    @PostMapping("/publish-news", consumes = ["application/json"])
+    fun publishNews(
         @PathVariable id: String,
-        @PathVariable part: String,
-        @PathVariable name: String,
         @RequestHeader(HttpHeaders.IF_MATCH, required = false) match: String?,
-    ) = response(service.edit(id, actor(), match, "$part/$name", null))
+        request: HttpServletRequest,
+    ): ResponseEntity<NewsPublicationResponse> {
+        val user = actor()
+        service.authorizeVariants(id, user, match)
+        val bytes = readBody(request, NewsUpload.MAX_BYTES, "publish-news")
+        val publication = service.publishNews(id, user, match, validateRemoteUi { NewsUpload.decode(bytes) })
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .eTag("\"draft-${publication.document.editVersion}\"").body(publication)
+    }
 
     @PostMapping("/publish")
     fun publish(

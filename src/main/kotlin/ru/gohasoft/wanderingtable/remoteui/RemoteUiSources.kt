@@ -6,27 +6,14 @@ import java.util.Locale
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
 
-private const val MAX_LOCALES = 16
-private const val MAX_RESOURCES = 4
-private val pngName = Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\\.png")
-
 internal fun checkDocumentId(id: String) {
     require(id.matches(Regex("[a-z][a-z0-9-]{0,63}"))) { "id: expected a lowercase slug" }
 }
 
-internal fun partLimit(path: String): Int = when {
-    path == "layout" -> TemplateJson.MAX_BYTES
-    path == "palette" -> Palette.MAX_BYTES
-    path.startsWith("locales/") -> {
-        val tag = path.substringAfter('/')
-        val locale = Locale.forLanguageTag(tag)
-        require(tag.length <= 35 && locale.language.isNotEmpty() && locale.toLanguageTag() == tag) {
-            "locales: invalid or non-canonical language tag"
-        }
-        MAX_DICTIONARY_BYTES
-    }
-    path.startsWith("resources/") && pngName.matches(path.substringAfter('/')) -> MAX_IMAGE_BYTES
-    else -> throw IllegalArgumentException("Expected layout, palette, locales/{language} or resources/{name}.png")
+// Existing releases may contain regional variants in addition to the current EN/RU pair.
+internal fun <T : Any> Map<String, T>.localized(language: String): T {
+    val locale = Locale.forLanguageTag(language)
+    return get(locale.toLanguageTag()) ?: get(locale.language) ?: getValue("en")
 }
 
 internal fun ByteArray.digest(): String =
@@ -35,9 +22,10 @@ internal fun ByteArray.digest(): String =
 internal data class SourceRevisions(
     val schemaVersion: Int?,
     val layout: String?,
-    val palette: String,
+    val palette: String?,
     val locales: Map<String, String>,
     val resources: Map<String, String>,
+    val binary: BinaryIndex? = null,
 )
 
 internal data class BinaryPair(val light: String, val dark: String)
@@ -46,9 +34,10 @@ internal data class ReleaseManifest(
     val inputs: SourceRevisions,
     val renderKey: String,
     val binaries: Map<String, BinaryPair>,
+    val newsSnapshotId: String? = null,
 )
 
-/** Server-owned persistence format. Uploaded layout JSON always goes through TemplateJson. */
+/** Persisted releases are immutable. Old manifests need no generator to serve or roll back. */
 internal object RemoteUiCodec {
     private val mapper = JsonMapper.builder().addModule(kotlinModule()).build()
     fun encode(sources: RemoteUiSources): ByteArray = mapper.writeValueAsBytes(sources)
@@ -58,74 +47,22 @@ internal object RemoteUiCodec {
 }
 
 internal data class RemoteUiSources(
-    val layout: ByteArray? = null,
-    val locales: Map<String, ByteArray> = emptyMap(),
-    val resources: Map<String, ByteArray> = emptyMap(),
-    val palette: ByteArray = DEFAULT_PALETTE,
+    val documents: Map<String, ByteArray> = emptyMap(),
+    val formatVersion: String? = null,
+    // Read-only compatibility with persisted drafts. Preserve fingerprints so the
+    // publisher can distinguish an unpublished edit from the last active revision.
+    private val layout: ByteArray? = null,
+    private val locales: Map<String, ByteArray> = emptyMap(),
+    private val resources: Map<String, ByteArray> = emptyMap(),
+    private val palette: ByteArray? = null,
 ) {
-    fun withPart(path: String, bytes: ByteArray): RemoteUiSources {
-        require(bytes.size in 1..partLimit(path)) { "$path: invalid size" }
-        val name = path.substringAfter('/')
-        return when {
-            path == "layout" -> {
-                TemplateJson.decode(bytes)
-                copy(layout = bytes)
-            }
-            path == "palette" -> {
-                Palette.parse(bytes)
-                copy(palette = bytes)
-            }
-            path.startsWith("locales/") -> {
-                require(name in locales || locales.size < MAX_LOCALES) { "locales: limit $MAX_LOCALES" }
-                readProperties("locales.$name", bytes)
-                copy(locales = locales + (name to bytes))
-            }
-            else -> {
-                require(name in resources || resources.size < MAX_RESOURCES) { "resources: limit $MAX_RESOURCES" }
-                readPng(name, bytes)
-                copy(resources = resources + (name to bytes))
-            }
-        }
-    }
-
-    fun withoutPart(path: String): RemoteUiSources {
-        partLimit(path)
-        val name = path.substringAfter('/')
-        return when {
-            path.startsWith("locales/") && name in locales -> copy(locales = locales - name)
-            path.startsWith("resources/") && name in resources -> copy(resources = resources - name)
-            else -> throw IllegalArgumentException("Missing dictionary or resource")
-        }
-    }
-
-    fun revisions() = SourceRevisions(
-        layout?.let { TemplateJson.decode(it).version }, layout?.digest(), palette.digest(),
-        locales.mapValues { it.value.digest() }, resources.mapValues { it.value.digest() }
-    )
-
-    fun compile(phone: String, previous: ReleaseManifest? = null): Compilation {
-        val layoutBytes = requireNotNull(layout) { "layout: required" }
-        val names = mutableSetOf<String>()
-        TemplateJson.decode(layoutBytes).root.walk { if (it is Node.Image) names += it.source.name }
-        require(resources.keys == names) { "resources: expected exactly $names" }
-
-        val inputs = revisions()
-        // Bump when rendering changes. Previously published bytes remain immutable on restart.
-        val key = "alpha26-v1:$phone".encodeToByteArray().digest()
-        val reusable = if (previous != null && previous.renderKey == key &&
-            previous.inputs.copy(locales = inputs.locales) == inputs
-        ) {
-            previous.binaries.filterKeys { it in inputs.locales && inputs.locales[it] == previous.inputs.locales[it] }
-        } else emptyMap()
-
-        val compiled = RemoteDocuments(layoutBytes, locales, resources, phone, Palette.parse(palette), reusable.keys)
-        return Compilation(inputs, key, reusable, compiled.variants)
+    fun revisions(): SourceRevisions = if (formatVersion != null) {
+        SourceRevisions(null, null, null, emptyMap(), emptyMap(),
+            BinaryIndex(formatVersion, documents.mapValues { it.value.digest() }))
+    } else {
+        SourceRevisions(
+            layout?.let { 1 }, layout?.digest(), palette?.digest(),
+            locales.mapValues { it.value.digest() }, resources.mapValues { it.value.digest() }
+        )
     }
 }
-
-internal data class Compilation(
-    val inputs: SourceRevisions,
-    val renderKey: String,
-    val reused: Map<String, BinaryPair>,
-    val rendered: Map<String, Map<Boolean, ByteArray>>,
-)

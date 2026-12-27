@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException
 import ru.gohasoft.wanderingtable.database.model.NewsNote
 import ru.gohasoft.wanderingtable.database.model.NewsNoteImage
 import ru.gohasoft.wanderingtable.database.model.ObjectId
+import ru.gohasoft.wanderingtable.database.model.RemoteUiNews
 import ru.gohasoft.wanderingtable.database.model.Role
 import ru.gohasoft.wanderingtable.database.model.nowTruncated
 import ru.gohasoft.wanderingtable.database.repository.NewsNoteImageRepository
@@ -47,14 +48,7 @@ class NewsNoteService(
         cardDocumentId: String?,
         removeCard: Boolean,
     ): NewsNote {
-        val note = if (id == null) {
-            if (!userService.requireById(actorId).hasRole(Role.NEWS_CREATOR)) {
-                throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to publish news.")
-            }
-            NewsNote(title = title, content = content, createdAt = nowTruncated(), ownerId = actorId)
-        } else {
-            requireEditable(actorId, id).copy(title = title, content = content)
-        }
+        val note = editableOrNew(actorId, id, title, content)
 
         if (imageBase64 != null && removeImage) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot replace and remove an image together.")
@@ -70,7 +64,46 @@ class NewsNoteService(
             // Clients predating Remote UI omit these fields when editing a note.
             else -> note.cardDocumentId
         }
-        val jpeg = imageBase64?.let(::decodeNewsImage)
+        return persist(
+            note.copy(title = title, content = content), id == null, cardId,
+            imageBase64?.let(::decodeNewsImage), removeImage,
+        )
+    }
+
+    /** Called under the document lock. Never select a note by its (non-unique) cardDocumentId. */
+    internal fun syncPublication(
+        actorId: ObjectId, cardId: String, previous: RemoteUiNews?,
+        title: String, content: String, jpeg: ByteArray?,
+    ): NewsNote {
+        val note = editableOrNew(actorId, previous?.noteId, title, content)
+        if (previous != null) {
+            val currentImage = note.imageRevision?.let { getImage(note.id.value, it) }
+            if (note.cardDocumentId != cardId || note.title != previous.title ||
+                note.content != previous.content || !currentImage.contentEquals(previous.jpeg)
+            ) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "The linked note was edited separately.")
+            }
+            if (title == note.title && content == note.content && jpeg.contentEquals(currentImage)) return note
+        }
+        // The enclosing transaction verifies and activates this component before commit.
+        val changedImage = !jpeg.contentEquals(previous?.jpeg)
+        return persist(
+            note.copy(title = title, content = content), previous == null, cardId,
+            jpeg?.takeIf { changedImage }, removeImage = changedImage && jpeg == null,
+        )
+    }
+
+    private fun editableOrNew(actorId: ObjectId, id: String?, title: String, content: String): NewsNote {
+        if (id != null) return requireEditable(actorId, id)
+        if (!userService.requireById(actorId).hasRole(Role.NEWS_CREATOR)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to publish news.")
+        }
+        return NewsNote(title = title, content = content, createdAt = nowTruncated(), ownerId = actorId)
+    }
+
+    private fun persist(
+        note: NewsNote, created: Boolean, cardId: String?, jpeg: ByteArray?, removeImage: Boolean,
+    ): NewsNote {
         val revision = when {
             jpeg != null -> ObjectId.get().value
             removeImage -> null
@@ -82,7 +115,7 @@ class NewsNoteService(
         } else if (removeImage && note.imageRevision != null) {
             images.deleteById(saved.id.value)
         }
-        if (id == null) {
+        if (created) {
             publisher.publishEvent(
                 NewsPublishedPushNotification(saved.id.value, saved.ownerId.value, saved.title)
             )
