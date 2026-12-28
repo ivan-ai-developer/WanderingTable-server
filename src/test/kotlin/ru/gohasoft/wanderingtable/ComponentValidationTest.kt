@@ -94,6 +94,28 @@ class ComponentValidationTest {
     }
 
     @Test
+    fun `navigate export only allows canonical internal routes on an interactive detail`() {
+        // Generated with NavigateExportTest in :remote-ui:prototype.
+        val doc = fixture("navigate")
+        ComponentValidation.check("detail", doc, interactive = true)
+        assertFailsWith<IllegalArgumentException> { ComponentValidation.check("card", doc) }
+        assertFailsWith<IllegalArgumentException> { ComponentValidation.check("support", doc, "+7 910 820 26 00") }
+        val link = "wanderingtable://news/n1"
+        val offset = doc.toString(Charsets.ISO_8859_1).indexOf(link)
+        require(offset > 0)
+        for (invalid in listOf("wanderingtable://user/n1", "wanderingtable://news/..",
+            "wanderingtable://news/n?", "wanderingtable://news/n#", "wanderingtable://news/n/",
+            "https://example.org/news")) {
+            require(invalid.length == link.length)
+            val modified = doc.copyOf().apply { invalid.toByteArray().copyInto(this, offset) }
+            val error = assertFailsWith<IllegalArgumentException> {
+                ComponentValidation.check("detail", modified, interactive = true)
+            }
+            assertContains(error.message.orEmpty(), "invalid action metadata")
+        }
+    }
+
+    @Test
     fun `scale operations reject animation data and forward references`() {
         val bytes = fixture("en-light")
         // Insert an expression inside the root before the first column.

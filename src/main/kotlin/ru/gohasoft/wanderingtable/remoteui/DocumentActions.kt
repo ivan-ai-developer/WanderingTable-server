@@ -14,6 +14,8 @@ import androidx.compose.remote.core.operations.layout.modifiers.HostActionMetada
 private enum class HostActionType(val id: Int, val valid: (String) -> Boolean) {
     DIAL(1, Regex("""\+[1-9][0-9]{6,14}""")::matches),
     OPEN_URL(2, ::isRemoteUrl),
+    // Keep in sync with the Android DeepLinkCodec. No external schemes or arbitrary routes.
+    NAVIGATE(3, Regex("wanderingtable://(?:news|events)/[A-Za-z0-9_-]{1,128}")::matches),
 }
 
 private fun isRemoteUrl(value: String): Boolean {
