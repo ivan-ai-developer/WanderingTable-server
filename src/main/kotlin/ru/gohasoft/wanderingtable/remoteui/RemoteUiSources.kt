@@ -35,6 +35,7 @@ internal data class ReleaseManifest(
     val renderKey: String,
     val binaries: Map<String, BinaryPair>,
     val newsSnapshotId: String? = null,
+    val supportPhone: String? = null,
 )
 
 /** Persisted releases are immutable. Old manifests need no generator to serve or roll back. */
@@ -49,6 +50,7 @@ internal object RemoteUiCodec {
 internal data class RemoteUiSources(
     val documents: Map<String, ByteArray> = emptyMap(),
     val formatVersion: String? = null,
+    val supportPhone: String? = null,
     // Read-only compatibility with persisted drafts. Preserve fingerprints so the
     // publisher can distinguish an unpublished edit from the last active revision.
     private val layout: ByteArray? = null,

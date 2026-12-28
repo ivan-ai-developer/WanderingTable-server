@@ -216,6 +216,39 @@ class RemoteUiIntegrationTest : IntegrationTestBase() {
     }
 
     @Test
+    fun `support publishes a new phone in all variants and rollback restores the old number`() {
+        val path = "/remote-ui/support"
+        val first = call("POST", path)
+        fun phone(response: MockHttpServletResponse) =
+            objectMapper.readTree(response.contentAsByteArray).path("supportPhone").asString()
+        val original = phone(first)
+        val next = "+7 322 888 22 08"
+        val documents = ru.gohasoft.wanderingtable.service.SupportDocumentService(next).sources.documents
+        fun body(number: String, docs: Map<String, ByteArray> = documents) =
+            objectMapper.writeValueAsBytes(VariantUpload("support", "SCREEN", "1.1.0", docs.mapValues { (_, bytes) ->
+                VariantInput(bytes.digest(), java.util.Base64.getEncoder().encodeToString(bytes))
+            }, supportPhone = number))
+        val ru = "$path?language=ru"
+        val old = call("GET", ru, token = player)
+        call("PUT", "$path/variants", 1, body(original), status = 400)
+        call("PUT", "$path/variants", 1, body(next, documents + ("ru-light" to old.contentAsByteArray)), status = 400)
+        assertEquals(original, phone(call("PUT", "$path/variants", 1, body(next))))
+        call("GET", ru, token = player, cached = old.tag(), status = 304)
+        assertEquals(next, phone(call("POST", "$path/publish", 2)))
+        assertEquals(next, phone(call("GET", "$path/draft")))
+        for ((key, bytes) in documents) {
+            val url = "$path?language=${key.take(2)}&dark=${key.endsWith("dark")}"
+            val result = call("GET", url, token = player, cached = old.tag())
+            assertContentEquals(bytes, result.contentAsByteArray)
+            assertContains(bytes.decodeToString(), next)
+            assertContains(bytes.decodeToString(), next.replace(" ", ""))
+        }
+        val restored = call("POST", "$path/rollback?revision=${first.revision()}", 3)
+        assertEquals(original, phone(restored))
+        assertContentEquals(old.contentAsByteArray, call("GET", ru, token = player).contentAsByteArray)
+    }
+
+    @Test
     fun `a fresh installation starts with the Android export and the same managed release`() {
         val path = "/remote-ui/support"
         fun url(key: String) = "$path?language=${key.take(2)}-CA&dark=${key.endsWith("dark")}"

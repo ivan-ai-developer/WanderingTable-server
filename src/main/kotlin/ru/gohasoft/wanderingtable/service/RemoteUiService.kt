@@ -94,11 +94,11 @@ internal class RemoteUiService(
     fun authorizeVariants(id: String, actor: String, match: String?) {
         val document = owned(id, actor)
         checkVersion(document, match)
-        supportPhoneForUpload(document)
+        fallbackPhone(document)
     }
 
-    // Only support pins its action to the configured club phone.
-    private fun supportPhoneForUpload(document: RemoteUiDocument): String? {
+    // Only support has a fallback number for legacy uploads.
+    private fun fallbackPhone(document: RemoteUiDocument): String? {
         if (document.id == "support" && document.kind == RemoteUiKind.SCREEN) return support.phone
         requireComponent(document)
         return null
@@ -112,9 +112,11 @@ internal class RemoteUiService(
 
     fun uploadVariants(id: String, actor: String, match: String?, bytes: ByteArray): RemoteUiDraftResponse =
         change(id, actor, match) { document ->
-            val phone = supportPhoneForUpload(document)
+            val fallback = fallbackPhone(document)
+            val previous = active(document)
+            val phone = fallback?.let { previous?.supportPhone ?: it }
             val snapshot = validateRemoteUi {
-                VariantUpload.decode(bytes).resolve(id, active(document), phone, store::binary)
+                VariantUpload.decode(bytes).resolve(id, previous, phone, store::binary)
             }
             document.draft = RemoteUiCodec.encode(snapshot)
         }
@@ -256,16 +258,19 @@ internal class RemoteUiService(
         RemoteUiCodec.manifest(checkNotNull(store.manifest(document.id, it)))
     }
 
-    private fun describe(document: RemoteUiDocument) = RemoteUiDraftResponse(
-        document.id, document.kind, document.ownerId, document.editVersion, document.activeRevision,
-        RemoteUiCodec.decode(document.draft).revisions(), active(document)?.inputs,
-        supportPhone = support.phone.takeIf { document.id == "support" },
-    )
+    private fun describe(document: RemoteUiDocument): RemoteUiDraftResponse {
+        val current = active(document)
+        return RemoteUiDraftResponse(
+            document.id, document.kind, document.ownerId, document.editVersion, document.activeRevision,
+            RemoteUiCodec.decode(document.draft).revisions(), current?.inputs,
+            supportPhone = if (document.id == "support") current?.supportPhone ?: support.phone else null,
+        )
+    }
 
     private fun publishBinaries(
         document: RemoteUiDocument, draft: RemoteUiSources, previous: ReleaseManifest?, newsSnapshotId: String? = null,
     ) {
-        val phone = supportPhoneForUpload(document)
+        val phone = fallbackPhone(document)?.let { draft.supportPhone ?: it }
         val inputs = draft.revisions()
         val index = checkNotNull(inputs.binary)
         validateRemoteUi {
@@ -293,7 +298,7 @@ internal class RemoteUiService(
             document.detailFor != null -> "detail-alpha26"
             else -> "component-alpha26"
         }
-        activateBinaries(document, ReleaseManifest(inputs, profile, pairs, newsSnapshotId))
+        activateBinaries(document, ReleaseManifest(inputs, profile, pairs, newsSnapshotId, supportPhone = phone))
     }
 
     private fun activateBinaries(document: RemoteUiDocument, manifest: ReleaseManifest) {

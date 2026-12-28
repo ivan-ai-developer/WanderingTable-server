@@ -40,7 +40,10 @@ internal object ComponentValidation {
         try {
             require(bytes.size in 17..MAX_DOCUMENT_BYTES) { "invalid length" }
             val actions = when {
-                supportPhone != null -> DocumentActions(supportPhone)
+                supportPhone != null -> {
+                    require(supportPhone.length <= 32) { "supportPhone too long" }
+                    DocumentActions(supportPhone)
+                }
                 interactive -> DocumentActions()
                 else -> null
             }

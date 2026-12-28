@@ -55,7 +55,8 @@ internal data class VariantUpload(
     val id: String,
     val kind: String,
     val formatVersion: String,
-    val variants: Map<String, VariantInput>
+    val variants: Map<String, VariantInput>,
+    val supportPhone: String? = null,
 ) {
     companion object {
         private val mapper = uploadMapper(1400000)
@@ -77,6 +78,8 @@ internal data class VariantUpload(
         require(id == documentId && kind == expectedKind && (id == "support") == (supportPhone != null)) {
             "Wrong id or kind"
         }
+        require(this.supportPhone == null || supportPhone != null) { "Unexpected supportPhone on a component" }
+        val phone = this.supportPhone ?: supportPhone
         require(formatVersion == ComponentValidation.FORMAT) { "Unsupported formatVersion" }
         require(variants.keys == componentKeys) { "Expected exactly $componentKeys" }
         val documents = variants.mapValues { (key, input) ->
@@ -93,10 +96,10 @@ internal data class VariantUpload(
             require(bytes.size in 1..MAX_DOCUMENT_BYTES) { "$key: expected 1..$MAX_DOCUMENT_BYTES bytes" }
             require(bytes.digest() == input.sha256) { "$key: SHA-256 mismatch" }
             // The final role is checked under lock when activating a publication.
-            ComponentValidation.check(key, bytes, supportPhone, interactive = documentId.endsWith("-detail"))
+            ComponentValidation.check(key, bytes, phone, interactive = documentId.endsWith("-detail"))
             bytes
         }
-        return RemoteUiSources(documents = documents, formatVersion = formatVersion)
+        return RemoteUiSources(documents = documents, formatVersion = formatVersion, supportPhone = phone)
     }
 }
 
