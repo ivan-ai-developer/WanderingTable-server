@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service
 import ru.gohasoft.wanderingtable.remoteui.*
 import java.io.ByteArrayOutputStream
 
-private const val EXPORT_PHONE = "+1 202 555 0142"
+private const val EXPORT_PHONE = "+7 910 820 26 00"
 
 @Service
 class SupportDocumentService(

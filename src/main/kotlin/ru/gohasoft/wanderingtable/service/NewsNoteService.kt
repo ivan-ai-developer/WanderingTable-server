@@ -55,17 +55,17 @@ class NewsNoteService(
         if (imageBase64 != null && removeImage) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot replace and remove an image together.")
         }
-        fun resolve(id: String?, remove: Boolean, existing: String?): String? = when {
+        fun resolve(id: String?, remove: Boolean, existing: String?, forCard: Boolean = false): String? = when {
             id != null -> validateRemoteUi {
                 require(!remove) { "Cannot replace and remove a component together." }
                 checkDocumentId(id)
-                require(remoteUi.isPublishedComponent(id)) { "Expected a published component." }
+                require(remoteUi.isPublishedComponent(id, forCard)) { "Expected a published component." }
                 id
             }
             remove -> null
             else -> existing
         }
-        val cardId = resolve(cardDocumentId, removeCard, note.cardDocumentId)
+        val cardId = resolve(cardDocumentId, removeCard, note.cardDocumentId, forCard = true)
         val detailId = resolve(detailDocumentId, removeDetail, note.detailDocumentId)
         validateRemoteUi { require(detailId == null || detailId != cardId) { "Expected distinct components." } }
         return persist(

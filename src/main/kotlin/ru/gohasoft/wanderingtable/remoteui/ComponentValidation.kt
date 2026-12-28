@@ -16,7 +16,7 @@ import androidx.compose.remote.core.operations.utilities.AnimatedFloatExpression
 import java.nio.ByteBuffer
 
 /**
- * Passive components and the reserved support screen, AndroidX alpha26. Gate opcodes BEFORE dispatch, including nested ones.
+ * Cards, interactive documents and the reserved support screen, AndroidX alpha26. Gate opcodes BEFORE dispatch, including nested ones.
  * AndroidX owns each wire decoder. Do not inflate arbitrary actions, compressed documents,
  * embedded programs, external resources, shaders or custom players, even for an owner.
  */
@@ -36,10 +36,15 @@ internal object ComponentValidation {
     )
     private val readers = requireNotNull(Operations.getOperations(7, PROFILE))
 
-    fun check(key: String, bytes: ByteArray, supportPhone: String? = null) {
+    fun check(key: String, bytes: ByteArray, supportPhone: String? = null, interactive: Boolean = false) {
         try {
             require(bytes.size in 17..MAX_DOCUMENT_BYTES) { "invalid length" }
-            scan(bytes, supportPhone?.let(::SupportAction))
+            val actions = when {
+                supportPhone != null -> DocumentActions(supportPhone)
+                interactive -> DocumentActions()
+                else -> null
+            }
+            scan(bytes, actions)
             // Same final compatibility check as :core:remote-compose. No rendering on the server.
             val doc = CoreDocument()
             doc.initFromBuffer(RemoteComposeBuffer.fromInputStream(bytes.inputStream()))
@@ -57,10 +62,10 @@ internal object ComponentValidation {
     // the same bounded readers as upload validation, independent of operation offsets.
     fun visitSupportText(
         bytes: ByteArray, phone: String, visit: (TextData, Int, Int) -> Unit
-    ) = scan(bytes, SupportAction(phone), visit)
+    ) = scan(bytes, DocumentActions(phone), visit)
 
     private fun scan(
-        bytes: ByteArray, support: SupportAction?, onText: ((TextData, Int, Int) -> Unit)? = null
+        bytes: ByteArray, actions: DocumentActions?, onText: ((TextData, Int, Int) -> Unit)? = null
     ) {
         val wire = BoundedWire(bytes)
         val data = ByteBuffer.wrap(bytes)
@@ -88,7 +93,7 @@ internal object ComponentValidation {
             val start = wire.index
             val code = wire.readByte()
             // Inspect every operation, including normally allowed ones inside a click.
-            val extension = support?.accepts(code) == true
+            val extension = actions?.accepts(code) == true
             require(code in allowed || extension) { "operation $code is outside the document profile" }
             require((count == 1) == (code == LAYOUT_ROOT) && (depth > 0 || count == 1)) { "invalid root" }
             if (code in layouts || code == MODIFIER_CLICK) {
@@ -105,7 +110,7 @@ internal object ComponentValidation {
             requireNotNull(readers.get(code)) { "unsupported opcode" }.read(wire, parsed)
             require(wire.index <= bytes.size) { "truncated operation" }
             val op = parsed.single()
-            support?.record(op)
+            actions?.record(op)
             when (op) {
                 is FloatExpression -> checkExpression(op, inputs)
                 is BitmapData -> {
@@ -123,7 +128,7 @@ internal object ComponentValidation {
             }
         }
         require(count > 1 && depth == 0 && wire.index == bytes.size) { "incomplete layout" }
-        support?.finish()
+        actions?.finish()
     }
 
     // Only host scale, finite constants, earlier results and scalar arithmetic. No array

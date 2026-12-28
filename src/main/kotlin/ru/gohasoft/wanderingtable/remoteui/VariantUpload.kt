@@ -92,7 +92,8 @@ internal data class VariantUpload(
             }
             require(bytes.size in 1..MAX_DOCUMENT_BYTES) { "$key: expected 1..$MAX_DOCUMENT_BYTES bytes" }
             require(bytes.digest() == input.sha256) { "$key: SHA-256 mismatch" }
-            ComponentValidation.check(key, bytes, supportPhone)
+            // The final role is checked under lock when activating a publication.
+            ComponentValidation.check(key, bytes, supportPhone, interactive = documentId.endsWith("-detail"))
             bytes
         }
         return RemoteUiSources(documents = documents, formatVersion = formatVersion)

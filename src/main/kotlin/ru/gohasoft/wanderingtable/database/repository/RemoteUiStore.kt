@@ -22,12 +22,14 @@ class RemoteUiStore(private val db: EntityManager) {
     fun document(id: String): RemoteUiDocument? = db.find(RemoteUiDocument::class.java, id)
 
     // Check eligibility without loading the draft or any compiled variant.
-    fun isPublishedComponent(id: String): Boolean =
+    fun isPublishedComponent(id: String, forCard: Boolean = false): Boolean =
         db.createQuery(
             """select d.id from RemoteUiDocument d
-               where d.id = :id and d.kind = :kind and d.activeRevision is not null""",
+               where d.id = :id and d.kind = :kind and d.activeRevision is not null
+               and (:forCard = false or d.detailFor is null)""",
             String::class.java
-        ).setParameter("id", id).setParameter("kind", RemoteUiKind.COMPONENT).resultList.isNotEmpty()
+        ).setParameter("id", id).setParameter("kind", RemoteUiKind.COMPONENT)
+            .setParameter("forCard", forCard).resultList.isNotEmpty()
 
     fun lock(id: String): RemoteUiDocument? =
         db.find(RemoteUiDocument::class.java, id, LockModeType.PESSIMISTIC_WRITE)

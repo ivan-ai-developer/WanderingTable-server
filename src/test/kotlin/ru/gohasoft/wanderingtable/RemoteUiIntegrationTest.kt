@@ -231,7 +231,7 @@ class RemoteUiIntegrationTest : IntegrationTestBase() {
         val fallback = screens.keys.associateWith { call("GET", url(it), token = player).contentAsByteArray }
         val created = call("POST", path)
         val first = created.revision()
-        assertEquals("+1 202 555 0142", objectMapper.readTree(created.contentAsByteArray).path("supportPhone").asString())
+        assertEquals("+7 910 820 26 00", objectMapper.readTree(created.contentAsByteArray).path("supportPhone").asString())
         assertEquals(first, call("GET", "$path/draft").revision())
         for ((key, bytes) in screens) {
             assertContentEquals(bytes, fallback[key])

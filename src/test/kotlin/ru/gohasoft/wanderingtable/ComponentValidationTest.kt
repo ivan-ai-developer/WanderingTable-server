@@ -35,8 +35,8 @@ class ComponentValidationTest {
     }
 
     @Test
-    fun `support alone can dial the configured number from exactly one click`() {
-        val phone = "+1 202 555 0142"
+    fun `support must dial the configured number from exactly one click`() {
+        val phone = "+7 910 820 26 00"
         for (key in componentKeys) {
             val doc = requireNotNull(javaClass.getResource("/remote-ui/support/$key.rc")).readBytes()
             ComponentValidation.check(key, doc, phone)
@@ -45,10 +45,10 @@ class ComponentValidationTest {
             }
             rejected(doc, null)
             rejected(doc, "+1 202 555 0143")
-            rejected(doc, "+12025550142") // action matches, displayed text does not
+            rejected(doc, "+79108202600") // action matches, displayed text does not
             rejected(fixture(key))
             val raw = doc.toString(Charsets.ISO_8859_1)
-            val dial = raw.lastIndexOf("+12025550142")
+            val dial = raw.lastIndexOf("+79108202600")
             val click = raw.lastIndexOf(Operations.MODIFIER_CLICK.toChar().toString() + Operations.HOST_METADATA_ACTION.toChar())
             require(dial > 0 && click > dial)
             fun change(index: Int, value: Int) = doc.copyOf().apply { this[index] = value.toByte() }
@@ -64,6 +64,33 @@ class ComponentValidationTest {
             rejected(before + action.copyOfRange(1, 10) + after)
             rejected(before + action.copyOf(10) + action.copyOfRange(1, 11) + after)
         }
+    }
+
+    @Test
+    fun `details may use dial and https but cannot smuggle a second operation into a click`() {
+        val bytes = requireNotNull(javaClass.getResource("/remote-ui/support/en-light.rc")).readBytes()
+        val raw = bytes.toString(Charsets.ISO_8859_1)
+        val click = raw.lastIndexOf(Operations.MODIFIER_CLICK.toChar().toString() + Operations.HOST_METADATA_ACTION.toChar())
+        val phone = "+79108202600"
+        val offset = raw.lastIndexOf(phone)
+        require(offset > 0 && click > offset)
+        fun variant(id: Int, metadata: String) = bytes.copyOf().apply {
+            require(metadata.length == phone.length)
+            this[click + 5] = id.toByte()
+            metadata.toByteArray().copyInto(this, offset)
+        }
+        fun check(doc: ByteArray) = ComponentValidation.check("detail", doc, interactive = true)
+        val url = variant(2, "https://a.co")
+        check(bytes)
+        check(url)
+        assertFailsWith<IllegalArgumentException> { ComponentValidation.check("card", url) }
+        assertFailsWith<IllegalArgumentException> { check(variant(3, phone)) }
+        assertFailsWith<IllegalArgumentException> { check(variant(1, "*79108202600")) }
+        for (invalid in listOf("https://a@bc", "http://a.com", "intent://abc", "https:///abc")) {
+            assertFailsWith<IllegalArgumentException> { check(variant(2, invalid)) }
+        }
+        val nested = url.copyOf(click + 10) + url.copyOfRange(click + 1, url.size)
+        assertFailsWith<IllegalArgumentException> { check(nested) }
     }
 
     @Test

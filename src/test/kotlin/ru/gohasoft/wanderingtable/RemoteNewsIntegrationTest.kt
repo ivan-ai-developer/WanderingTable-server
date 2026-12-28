@@ -76,16 +76,25 @@ class RemoteNewsIntegrationTest : IntegrationTestBase() {
         create()
         stage(1, original)
         assertEquals(200, postJson("$path-detail?kind=COMPONENT", emptyMap<String, String>(), token).response.status)
-        stage(1, original, id = "summer-detail")
+        val interactive = original + ("ru-light" to fixture("tournament-detail"))
+        stage(1, interactive, id = "summer-detail")
+        // A draft suffix is not permission to activate buttons on a standalone component.
+        val standalone = mockMvc.perform(post("$path-detail/publish")
+            .header("Authorization", "Bearer $token").header("If-Match", "\"draft-2\"")).andReturn()
+        assertEquals(400, standalone.response.status)
         fun detail(version: Int, bytes: Map<String, ByteArray>) =
             DetailUpload("summer-detail", "\"draft-$version\"", BinaryIndex("1.1.0", bytes.mapValues { it.value.digest() }))
-        publish(2, detail = detail(1, original), status = 412)
-        val first = publish(2, detail = detail(2, original))
+        publish(2, detail = detail(1, interactive), status = 412)
+        val first = publish(2, detail = detail(2, interactive))
         val revision = first.path("document").path("activeRevision").asString()
         val item = note(first.path("newsId").asString())
         assertEquals("summer", item.path("cardDocumentId").asString())
         assertEquals("summer-detail", item.path("detailDocumentId").asString())
-        publish(3, detail = detail(3, original))
+        val invalidCard = postJson("/notes", mapOf(
+            "title" to "Card", "content" to "Text", "cardDocumentId" to "summer-detail",
+        ), token)
+        assertEquals(400, invalidCard.response.status)
+        publish(3, detail = detail(3, interactive))
         stage(3, updated, id = "summer-detail")
         publish(3, detail = detail(4, updated))
         fun read() = getJson("$path-detail?language=ru", token).response.contentAsByteArray
@@ -93,7 +102,7 @@ class RemoteNewsIntegrationTest : IntegrationTestBase() {
         val result = mockMvc.perform(post("$path/rollback?revision=$revision")
             .header("Authorization", "Bearer $token").header("If-Match", "\"draft-4\"")).andReturn()
         assertEquals(200, result.response.status)
-        assertContentEquals(original["ru-light"], read())
+        assertContentEquals(interactive["ru-light"], read())
         assertEquals(1, sender.sent.size)
     }
 

@@ -97,7 +97,7 @@ internal class RemoteUiService(
         supportPhoneForUpload(document)
     }
 
-    // Only the reserved screen may opt into the dial action. Never trust a client-supplied kind.
+    // Only support pins its action to the configured club phone.
     private fun supportPhoneForUpload(document: RemoteUiDocument): String? {
         if (document.id == "support" && document.kind == RemoteUiKind.SCREEN) return support.phone
         requireComponent(document)
@@ -142,8 +142,8 @@ internal class RemoteUiService(
             if (draft.revisions().binary != input.binary) {
                 throw ResponseStatusException(HttpStatus.CONFLICT, "Unexpected detail variants.")
             }
-            publishBinaries(detail, draft, previous)
             detail.detailFor = id
+            publishBinaries(detail, draft, previous)
             detail.editVersion++
         }
         return detail
@@ -273,7 +273,9 @@ internal class RemoteUiService(
                 "Invalid binary draft"
             }
             // Recheck stored drafts under the current policy before making any bytes visible.
-            draft.documents.forEach { (key, bytes) -> ComponentValidation.check(key, bytes, phone) }
+            draft.documents.forEach { (key, bytes) ->
+                ComponentValidation.check(key, bytes, phone, interactive = document.detailFor != null)
+            }
         }
         if (previous?.inputs?.binary == index) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Already published.")
@@ -286,7 +288,11 @@ internal class RemoteUiService(
         val pairs = listOf("en", "ru").associateWith { language ->
             BinaryPair(save("$language-light"), save("$language-dark"))
         }
-        val profile = if (phone == null) "component-alpha26" else "support-alpha26"
+        val profile = when {
+            phone != null -> "support-alpha26"
+            document.detailFor != null -> "detail-alpha26"
+            else -> "component-alpha26"
+        }
         activateBinaries(document, ReleaseManifest(inputs, profile, pairs, newsSnapshotId))
     }
 
