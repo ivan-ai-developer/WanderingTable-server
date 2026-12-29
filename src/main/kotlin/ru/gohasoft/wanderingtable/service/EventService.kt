@@ -15,6 +15,8 @@ import ru.gohasoft.wanderingtable.database.model.event.Event
 import ru.gohasoft.wanderingtable.database.model.event.EventParticipant
 import ru.gohasoft.wanderingtable.database.model.event.EventStatus
 import ru.gohasoft.wanderingtable.database.model.event.RegularGame
+import ru.gohasoft.wanderingtable.database.model.event.League
+import ru.gohasoft.wanderingtable.database.model.nowTruncated
 import ru.gohasoft.wanderingtable.database.repository.EventParticipantRepository
 import ru.gohasoft.wanderingtable.database.repository.EventRepository
 import kotlin.jvm.optionals.getOrNull
@@ -24,6 +26,8 @@ import kotlin.jvm.optionals.getOrNull
  */
 @Service
 class EventService(
+    private val leagues: LeagueService,
+    private val seasons: LeagueSeasonService,
     private val clubTables: ClubTableService,
     private val eventRepository: EventRepository,
     private val eventParticipantRepository: EventParticipantRepository,
@@ -56,8 +60,11 @@ class EventService(
     @PreAuthorize("hasRole('PLAYER')")
     @Transactional
     fun join(userId: ObjectId, eventId: ObjectId): Event {
+        val league = leagues.lock(eventId)
         val event = requireById(eventId)
-        if (event.status != EventStatus.PLANNED) {
+        if (event is League) {
+            leagues.requireRegistration(event)
+        } else if (event.status != EventStatus.PLANNED) {
             throw ResponseStatusException(
                 HttpStatus.CONFLICT,
                 "Event is not accepting participants (status=${event.status})."
@@ -67,7 +74,12 @@ class EventService(
             throw ResponseStatusException(HttpStatus.CONFLICT, "Already joined this event.")
         }
 
-        if (eventRepository.tryReserveSeat(eventId.value, EventStatus.PLANNED.name) == 0) {
+        if (league != null && event !is League) {
+            leagues.requireActive(league)
+            leagues.requireMember(league, userId)
+            leagues.checkPairs(league, participantIds(eventId) + userId.value)
+        }
+        if (eventRepository.tryReserveSeat(eventId.value, event.status.name) == 0) {
             throw ResponseStatusException(
                 HttpStatus.CONFLICT,
                 "No seats left or the event is no longer accepting participants."
@@ -101,6 +113,7 @@ class EventService(
 
     @Transactional
     fun leave(userId: ObjectId, eventId: ObjectId) {
+        leagues.lock(eventId)
         val event = requireById(eventId)
         if (event.status != EventStatus.PLANNED) {
             throw ResponseStatusException(
@@ -122,13 +135,26 @@ class EventService(
 
     @Transactional
     fun start(actorId: ObjectId, eventId: ObjectId): Event {
+        val league = leagues.lock(eventId)
         val event = requireById(eventId)
         requireCreatorOrClubManager(actorId, event)
+        if (event.status != EventStatus.PLANNED) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Event is not in PLANNED state.")
+        }
+        if (event is League) {
+            leagues.requireRegistration(event)
+            if (nowTruncated() < (event.seasonStart ?: event.startsAt)) {
+                throw ResponseStatusException(HttpStatus.CONFLICT, "LEAGUE_NOT_STARTED")
+            }
+        }
         if (event.participantsCount < event.minParticipants) {
             throw ResponseStatusException(
                 HttpStatus.CONFLICT,
                 "Not enough participants: ${event.participantsCount} of ${event.minParticipants}."
             )
+        }
+        if (league != null && event !is League) {
+            leagues.reserve(league, eventId.value, participantIds(eventId))
         }
         if (eventRepository.tryTransition(
                 eventId.value,
@@ -143,6 +169,7 @@ class EventService(
 
     @Transactional
     fun cancel(actorId: ObjectId, eventId: ObjectId): Event {
+        val league = leagues.lock(eventId)
         val event = requireById(eventId)
         requireCreatorOrClubManager(actorId, event)
         if (eventRepository.tryTransition(
@@ -155,6 +182,11 @@ class EventService(
                 HttpStatus.CONFLICT,
                 "Event cannot be cancelled (status=${event.status})."
             )
+        }
+        if (event is League) {
+            seasons.cancelGames(event.id.value, includeStarted = true)
+        } else if (league != null) {
+            leagues.release(eventId.value)
         }
         clubTables.releaseEvent(eventId.value)
         return requireById(eventId)

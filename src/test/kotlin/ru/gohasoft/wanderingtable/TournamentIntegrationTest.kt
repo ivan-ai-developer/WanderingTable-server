@@ -20,7 +20,7 @@ class TournamentIntegrationTest : ClubFixtures() {
         "gameId" to gameId,
         "title" to title,
         "description" to "Описание",
-        "startsAt" to Instant.now().plus(1, ChronoUnit.DAYS).toString(),
+        "startsAt" to Instant.now().plus(if (kind == "LEAGUE") -1L else 1L, ChronoUnit.DAYS).toString(),
         "endsAt" to Instant.now().plus(2, ChronoUnit.DAYS).toString(),
         "entryFee" to "500.00",
         "expectedSkillLevel" to "INTERMEDIATE",
@@ -87,7 +87,7 @@ class TournamentIntegrationTest : ClubFixtures() {
             creator.accessToken
         ).jsonTree()
         assertThat(league.get("event").get("type").asString()).isEqualTo("LEAGUE")
-        assertThat(league.get("scoringStrategy").asString()).isEqualTo("LEVEL_WEIGHTED")
+        assertThat(league.get("scoringStrategy").asString()).isEqualTo("PROGRESSIVE")
         assertThat(league.get("seasonStart").isNull).isFalse()
     }
 
@@ -292,7 +292,8 @@ class TournamentIntegrationTest : ClubFixtures() {
         postJson("/events/$leagueId/join", emptyMap<String, Any>(), guest.accessToken)
 
         assertThat(getJson("/events/tournaments/$leagueId/standings", creator.accessToken)
-            .jsonTree().size()).isEqualTo(0)
+            .jsonTree().size()).isEqualTo(2)
+        postJson("/events/$leagueId/start", emptyMap<String, Any>(), creator.accessToken)
 
         playLeagueGame(leagueId, creator, guest, winnerScore = 30, loserScore = 5)
 
@@ -301,7 +302,7 @@ class TournamentIntegrationTest : ClubFixtures() {
         val byUser = standings.jsonTree().associate { it.get("userId").asString() to it }
         assertThat(byUser[creator.id]!!.get("points").asInt())
             .describedAs("win at level 1 is worth the base amount")
-            .isEqualTo(5)
+            .isEqualTo(6)
         assertThat(byUser[guest.id]!!.get("points").asInt()).isEqualTo(0)
         assertThat(byUser[creator.id]!!.get("level").asInt()).isEqualTo(1)
     }
@@ -316,18 +317,17 @@ class TournamentIntegrationTest : ClubFixtures() {
         val guest = registerWithRoles("leagueprogguest@example.com")
         postJson("/events/$leagueId/join", emptyMap<String, Any>(), guest.accessToken)
 
-        // Две победы по 5 очков дают 10 очков, что поднимает уровень до второго;
-        // третья победа стоит уже меньше — в этом и состоит правило лиги.
+        postJson("/events/$leagueId/start", emptyMap<String, Any>(), creator.accessToken)
         repeat(3) { playLeagueGame(leagueId, creator, guest, winnerScore = 30, loserScore = 1) }
 
         val standings = getJson("/events/tournaments/$leagueId/standings", creator.accessToken)
         val winner = standings.jsonTree().first { it.get("userId").asString() == creator.id }
-        assertThat(winner.get("points").asInt()).isEqualTo(5 + 5 + 4)
+        assertThat(winner.get("points").asInt()).isEqualTo(6 + 6 + 5)
         assertThat(winner.get("level").asInt()).isEqualTo(2)
     }
 
     @Test
-    fun `league game rejects a player from outside the league`() {
+    fun `league game rejects preselected rosters`() {
         val gameId = duelGame("Лига-чужак")
         val creator = registerWithRoles("leagueout@example.com", Role.TOURNAMENT_CREATOR)
         val leagueId = postJson(
@@ -339,13 +339,13 @@ class TournamentIntegrationTest : ClubFixtures() {
             "/events/tournaments/$leagueId/games",
             mapOf(
                 "participantIds" to listOf(creator.id, outsider.id),
+                "maxParticipants" to 2,
                 "startsAt" to Instant.now().toString()
             ),
             creator.accessToken
         )
 
         assertThat(result.response.status).isEqualTo(400)
-        assertThat(result.response.contentAsString).contains("not league participants")
     }
 
     @Test
@@ -359,11 +359,11 @@ class TournamentIntegrationTest : ClubFixtures() {
         postJson("/events/$leagueId/join", emptyMap<String, Any>(), member.accessToken)
         val outsider = registerWithRoles("leaguepermout@example.com")
 
-        // Состав партии корректен — отказ должен быть именно по правам, а не по валидации.
+        postJson("/events/$leagueId/start", emptyMap<String, Any>(), creator.accessToken)
         val result = postJson(
             "/events/tournaments/$leagueId/games",
             mapOf(
-                "participantIds" to listOf(creator.id, member.id),
+                "maxParticipants" to 2,
                 "startsAt" to Instant.now().toString()
             ),
             outsider.accessToken
@@ -383,7 +383,7 @@ class TournamentIntegrationTest : ClubFixtures() {
         val created = postJson(
             "/events/tournaments/$leagueId/games",
             mapOf(
-                "participantIds" to listOf(winner.id, loser.id),
+                "maxParticipants" to 2,
                 "startsAt" to Instant.now().toString(),
                 "durationMinutes" to 45
             ),
@@ -393,7 +393,7 @@ class TournamentIntegrationTest : ClubFixtures() {
             "league game creation failed: ${created.response.status} ${created.response.contentAsString}"
         }
         val gameEventId = created.readField("id")
-
+        postJson("/events/$gameEventId/join", emptyMap<String, Any>(), loser.accessToken)
         postJson("/events/$gameEventId/start", emptyMap<String, Any>(), winner.accessToken)
         val finished = postJson(
             "/events/$gameEventId/finish",

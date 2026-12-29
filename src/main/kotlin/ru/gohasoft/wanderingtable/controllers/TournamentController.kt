@@ -34,6 +34,7 @@ import ru.gohasoft.wanderingtable.service.TournamentService
 @RestController
 @RequestMapping("/events/tournaments")
 class TournamentController(
+    private val leagueResponses: LeagueResponses,
     private val clubTables: ClubTableService,
     private val tournamentService: TournamentService,
     private val eventService: EventService
@@ -56,6 +57,10 @@ class TournamentController(
             bracketStrategy = body.bracketStrategy,
             eliminationStrategy = body.eliminationStrategy,
             scoringStrategy = body.scoringStrategy,
+            weeklyGameLimit = body.weeklyGameLimit,
+            opponentGameLimit = body.opponentGameLimit,
+            minGamesForPrize = body.minGamesForPrize,
+            organizerPlays = body.organizerPlays,
             seasonStart = body.seasonStart,
             seasonEnd = body.seasonEnd,
             tableIds = body.tableIds
@@ -69,6 +74,17 @@ class TournamentController(
         pageable: Pageable
     ): PageResponse<TournamentResponse> =
         tournamentService.list(status, gameId?.takeIf { it.isNotBlank() }, pageable)
+            .toResponse { it.toTournamentResponse() }
+
+    @GetMapping("/leagues")
+    fun leagues(
+        @RequestParam(required = false) status: EventStatus?,
+        @RequestParam(required = false) gameId: String?,
+        @RequestParam(defaultValue = "false") mine: Boolean,
+        @RequestParam(defaultValue = "false") active: Boolean,
+        @PageableDefault(size = 20, sort = ["startsAt", "id"]) pageable: Pageable
+    ): PageResponse<TournamentResponse> =
+        tournamentService.leagues(status, gameId, mine, getCurrentObjectId(), active, pageable)
             .toResponse { it.toTournamentResponse() }
 
     @GetMapping("/{id}")
@@ -86,10 +102,10 @@ class TournamentController(
 
     @GetMapping("/{id}/games")
     fun games(@PathVariable id: String): List<EventResponse> =
-        tournamentService.gamesOf(ObjectId(id)).map { it.toResponse() }
+        leagueResponses.list(tournamentService.gamesOf(ObjectId(id)))
 
     /**
-     * Заводит партию лиги произвольным составом её участников — у лиги нет фиксированной
+     * Заводит партию лиги с открытой записью для участников — у лиги нет фиксированной
      * сетки, поэтому вместо `/bracket` используется этот эндпоинт.
      */
     @PostMapping("/{id}/games")
@@ -100,15 +116,16 @@ class TournamentController(
         tournamentService.createLeagueGame(
             actorId = getCurrentObjectId(),
             leagueId = ObjectId(id),
-            participantIds = body.participantIds,
+            maxParticipants = body.maxParticipants,
+            description = body.description,
             startsAt = body.startsAt,
             durationMinutes = body.durationMinutes,
             tableIds = body.tableIds
-        ).let { it.toResponse(tables = clubTables.forEvent(it)) }
+        ).let { leagueResponses.one(it, it.toResponse(tables = clubTables.forEvent(it))) }
 
     @GetMapping("/{id}/standings")
     fun leagueStandings(@PathVariable id: String): List<LeagueStandingResponse> =
-        tournamentService.leagueStandings(ObjectId(id)).map { it.toResponse() }
+        tournamentService.leagueStandings(ObjectId(id))
 
     @GetMapping("/{id}/elimination")
     fun championshipStandings(@PathVariable id: String): List<ChampionshipStandingResponse> =

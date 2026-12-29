@@ -38,6 +38,7 @@ import ru.gohasoft.wanderingtable.service.GameEventService
 @RestController
 @RequestMapping("/events")
 class EventController(
+    private val leagueResponses: LeagueResponses,
     private val clubTables: ClubTableService,
     private val eventService: EventService,
     private val users: UserRepository,
@@ -68,8 +69,7 @@ class EventController(
         @PageableDefault(size = 20, sort = ["createdAt"], direction = Sort.Direction.DESC)
         pageable: Pageable
     ): PageResponse<EventResponse> =
-        eventService.list(status, gameId?.takeIf { it.isNotBlank() }, pageable)
-            .toResponse { it.toResponse() }
+        leagueResponses.page(eventService.list(status, gameId?.takeIf { it.isNotBlank() }, pageable))
 
     @GetMapping("/{id}")
     fun findById(@PathVariable id: String): EventResponse {
@@ -87,7 +87,7 @@ class EventController(
                 hasAvatar = user.id.value in avatarOwners
             )
         }
-        return event.toResponse(participants, clubTables.forEvent(event)).copy(members = members)
+        return leagueResponses.one(event, event.toResponse(participants, clubTables.forEvent(event)).copy(members = members))
     }
 
     @GetMapping("/{id}/members/{userId}/avatar")
@@ -101,7 +101,7 @@ class EventController(
 
     @PostMapping("/{id}/join")
     fun join(@PathVariable id: String): EventResponse =
-        eventService.join(getCurrentObjectId(), ObjectId(id)).toResponse()
+        leagueResponses.one(eventService.join(getCurrentObjectId(), ObjectId(id)))
 
     @DeleteMapping("/{id}/leave")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -111,7 +111,7 @@ class EventController(
 
     @PostMapping("/{id}/start")
     fun start(@PathVariable id: String): EventResponse =
-        eventService.start(getCurrentObjectId(), ObjectId(id)).toResponse()
+        leagueResponses.one(eventService.start(getCurrentObjectId(), ObjectId(id)))
 
     /** Завершение партии с подведением итогов: исход каждого игрока вычисляет сервер. */
     @PostMapping("/{id}/finish")
@@ -125,7 +125,7 @@ class EventController(
             submitted = body.results
         )
         return FinishedGameEventResponse(
-            event = event.toResponse(),
+            event = leagueResponses.one(event),
             results = results.map { it.toResponse() }
         )
     }
@@ -137,5 +137,5 @@ class EventController(
     /** Отмена события: статус переводится в CANCELLED, история не удаляется. */
     @DeleteMapping("/{id}")
     fun cancel(@PathVariable id: String): EventResponse =
-        eventService.cancel(getCurrentObjectId(), ObjectId(id)).toResponse()
+        leagueResponses.one(eventService.cancel(getCurrentObjectId(), ObjectId(id)))
 }

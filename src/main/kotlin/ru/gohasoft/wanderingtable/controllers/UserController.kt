@@ -40,6 +40,7 @@ import ru.gohasoft.wanderingtable.service.UserService
 @RestController
 @RequestMapping("/users")
 class UserController(
+    private val leagueResponses: LeagueResponses,
     private val accountService: AccountService,
     private val userService: UserService,
     private val gameEventService: GameEventService,
@@ -55,7 +56,7 @@ class UserController(
         @PageableDefault(size = 20, sort = ["startsAt", "id"], direction = Sort.Direction.DESC)
         pageable: Pageable
     ): PageResponse<EventResponse> =
-        gameEventService.history(ObjectId(id), status, pageable).toResponse { it.toResponse() }
+        leagueResponses.page(gameEventService.history(ObjectId(id), status, pageable))
 
     /**
      * Поиск участника по email — для выдачи ролей: [updateRoles] работает по id, а заведующий

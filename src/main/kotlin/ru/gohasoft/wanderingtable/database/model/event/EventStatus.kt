@@ -1,7 +1,7 @@
 package ru.gohasoft.wanderingtable.database.model.event
 
 enum class EventStatus {
-    /** Объявлено, набирает участников — единственный статус, в котором можно вступить. */
+    /** Открыта запись. В лигу можно вступить и после старта до конца сезона. */
     PLANNED,
     IN_PROGRESS,
     FINISHED,

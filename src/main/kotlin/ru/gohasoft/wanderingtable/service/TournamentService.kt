@@ -1,5 +1,6 @@
 package ru.gohasoft.wanderingtable.service
 
+import kotlin.jvm.optionals.getOrNull
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.http.HttpStatus
@@ -7,7 +8,7 @@ import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
-import ru.gohasoft.wanderingtable.database.model.ObjectId
+import ru.gohasoft.wanderingtable.controllers.dto.LeagueStandingResponse
 import ru.gohasoft.wanderingtable.database.model.event.Championship
 import ru.gohasoft.wanderingtable.database.model.event.EventParticipant
 import ru.gohasoft.wanderingtable.database.model.event.EventStatus
@@ -17,7 +18,10 @@ import ru.gohasoft.wanderingtable.database.model.event.SkillLevel
 import ru.gohasoft.wanderingtable.database.model.event.TournamentEvent
 import ru.gohasoft.wanderingtable.database.model.event.TournamentGame
 import ru.gohasoft.wanderingtable.database.model.game.Game
+import ru.gohasoft.wanderingtable.database.model.nowTruncated
+import ru.gohasoft.wanderingtable.database.model.ObjectId
 import ru.gohasoft.wanderingtable.database.repository.EventParticipantRepository
+import ru.gohasoft.wanderingtable.database.repository.LeagueRepository
 import ru.gohasoft.wanderingtable.database.repository.TournamentEventRepository
 import ru.gohasoft.wanderingtable.database.repository.TournamentGameRepository
 import ru.gohasoft.wanderingtable.service.strategy.bracket.BracketStrategyRegistry
@@ -26,10 +30,6 @@ import ru.gohasoft.wanderingtable.service.strategy.elimination.EliminationStrate
 import ru.gohasoft.wanderingtable.service.strategy.league.scoring.LeagueScoringStrategyType
 import java.math.BigDecimal
 import java.time.Instant
-import kotlin.jvm.optionals.getOrNull
-
-/** Какой подтип турнирного события создаётся. */
-enum class TournamentKind { SINGLE, CHAMPIONSHIP, LEAGUE }
 
 @Service
 class TournamentService(
@@ -39,6 +39,7 @@ class TournamentService(
     private val eventParticipantRepository: EventParticipantRepository,
     private val bracketStrategies: BracketStrategyRegistry,
     private val championshipService: ChampionshipService,
+    private val leagues: LeagueRepository,
     private val leagueService: LeagueService,
     private val eventService: EventService,
     private val gameService: GameService,
@@ -57,6 +58,10 @@ class TournamentService(
             gameId != null -> tournamentEventRepository.findByGameId(gameId, pageable)
             else -> tournamentEventRepository.findAll(pageable)
         }
+
+    fun leagues(status: EventStatus?, gameId: String?, mine: Boolean, actor: ObjectId,
+                active: Boolean, pageable: Pageable): Page<League> =
+        leagues.listLeagues(status, gameId, mine, actor.value, active, nowTruncated(), pageable)
 
     fun gamesOf(tournamentId: ObjectId): List<TournamentGame> =
         tournamentGameRepository.findByTournamentEventIdOrderByRoundAsc(tournamentId.value)
@@ -82,11 +87,15 @@ class TournamentService(
         bracketStrategy: BracketStrategyType,
         eliminationStrategy: EliminationStrategyType,
         scoringStrategy: LeagueScoringStrategyType,
+        weeklyGameLimit: Int?,
+        opponentGameLimit: Int?,
+        minGamesForPrize: Int?,
+        organizerPlays: Boolean,
         seasonStart: Instant?,
         seasonEnd: Instant?,
         tableIds: List<String> = emptyList()
     ): TournamentEvent {
-        gameService.requireById(gameId)
+        val catalogueGame = gameService.requireById(gameId)
         if (maxParticipants < minParticipants) {
             throw ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
@@ -106,9 +115,22 @@ class TournamentService(
                 this.eliminationStrategy = eliminationStrategy
             }
             TournamentKind.LEAGUE -> League().apply {
+                val start = seasonStart ?: startsAt
+                val end = seasonEnd ?: endsAt
+                if (tableIds.isNotEmpty() || end == null || end <= start || end <= nowTruncated() ||
+                    start != startsAt || (endsAt != null && end != endsAt) ||
+                    catalogueGame.maxPlayers < 2 || maxParticipants < catalogueGame.minPlayers ||
+                    scoringStrategy == LeagueScoringStrategyType.LEVEL_WEIGHTED
+                ) {
+                    throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid league dates, game, tables or scoring.")
+                }
                 this.scoringStrategy = scoringStrategy
-                this.seasonStart = seasonStart ?: startsAt
-                this.seasonEnd = seasonEnd ?: endsAt
+                this.seasonStart = start
+                this.seasonEnd = end
+                this.weeklyGameLimit = weeklyGameLimit
+                this.opponentGameLimit = opponentGameLimit
+                this.minGamesForPrize = minGamesForPrize
+                this.organizerPlays = organizerPlays
             }
         }
 
@@ -118,17 +140,19 @@ class TournamentService(
             this.gameId = gameId
             this.creatorId = creatorId
             this.startsAt = startsAt
-            this.endsAt = endsAt
+            this.endsAt = endsAt ?: (this as? League)?.seasonEnd
             this.entryFee = entryFee
             this.expectedSkillLevel = expectedSkillLevel
             this.minParticipants = minParticipants
             this.maxParticipants = maxParticipants
-            this.participantsCount = 1
+            this.participantsCount = if (this is League && !organizerPlays) 0 else 1
         }
 
         val saved = tournamentEventRepository.save(event)
-        clubTables.reserve(saved, tableIds)
-        eventParticipantRepository.save(EventParticipant(eventId = saved.id, userId = creatorId))
+        if (saved !is League) clubTables.reserve(saved, tableIds)
+        if (saved.participantsCount == 1) {
+            eventParticipantRepository.save(EventParticipant(eventId = saved.id, userId = creatorId))
+        }
         eventPushNotificationPublisher.publishCreated(saved)
         return saved
     }
@@ -204,93 +228,54 @@ class TournamentService(
         return created
     }
 
-    /**
-     * Заводит партию лиги произвольной парой её участников.
-     *
-     * У лиги нет фиксированной сетки — партии играются свободными составами, поэтому
-     * создать её может любой участник лиги, а не только организатор. Все игроки обязаны
-     * состоять в лиге: иначе в её зачёт попали бы результаты посторонних.
-     */
+    /** Публикует свободную заявку. Участники занимают оставшиеся места через join. */
     @Transactional
     fun createLeagueGame(
         actorId: ObjectId,
         leagueId: ObjectId,
-        participantIds: List<String>,
+        maxParticipants: Int,
+        description: String,
         startsAt: Instant,
         durationMinutes: Int?,
         tableIds: List<String> = emptyList()
     ): TournamentGame {
-        val tournament = requireById(leagueId)
-        val league = tournament as? League
-            ?: throw ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "Only leagues accept free-form games; use /bracket for ${tournament.eventType}."
-            )
-        if (league.status == EventStatus.CANCELLED || league.status == EventStatus.FINISHED) {
-            throw ResponseStatusException(
-                HttpStatus.CONFLICT,
-                "League is not running (status=${league.status})."
-            )
+        val league = leagueService.lock(leagueId)?.takeIf { it.id == leagueId } ?: run {
+            requireById(leagueId)
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "League required.")
         }
-
-        val members = eventParticipantRepository.findUserIdsByEventId(leagueId.value).toSet()
-        if (actorId.value !in members) {
-            throw ResponseStatusException(
-                HttpStatus.FORBIDDEN,
-                "Only league participants can schedule league games."
-            )
-        }
-        val distinct = participantIds.distinct()
-        if (distinct.size != participantIds.size) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate participants.")
-        }
-        val outsiders = distinct - members
-        if (outsiders.isNotEmpty()) {
-            throw ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "Users are not league participants: ${outsiders.joinToString()}."
-            )
-        }
-
+        leagueService.requireMember(league, actorId)
+        leagueService.requireActive(league)
         val game = gameService.requireById(league.gameId)
-        if (distinct.size < game.minPlayers || distinct.size > game.maxPlayers) {
-            throw ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "'${game.name}' requires ${game.minPlayers}..${game.maxPlayers} players, " +
-                    "got ${distinct.size}."
-            )
+        val minimum = maxOf(2, game.minPlayers)
+        if (maxParticipants !in minimum..minOf(game.maxPlayers, league.maxParticipants) ||
+            startsAt < (league.seasonStart ?: league.startsAt) ||
+            (league.seasonEnd ?: league.endsAt)?.let { startsAt >= it } == true
+        ) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid league game time or capacity.")
         }
-
         val gameEvent = TournamentGame().apply {
-            this.title = "${league.title} — партия"
-            this.description = ""
+            this.title = league.title
+            this.description = description.trim()
             this.gameId = league.gameId
             this.creatorId = actorId
             this.tournamentEventId = league.id
             this.round = LEAGUE_ROUND
             this.startsAt = startsAt
             this.durationMinutes = durationMinutes
-            this.minParticipants = distinct.size
-            this.maxParticipants = distinct.size
-            this.participantsCount = distinct.size
+            this.minParticipants = minimum
+            this.maxParticipants = maxParticipants
+            this.participantsCount = 1
         }
         val saved = tournamentGameRepository.save(gameEvent)
         clubTables.reserve(saved, tableIds)
-        distinct.forEach {
-            eventParticipantRepository.save(
-                EventParticipant(eventId = saved.id, userId = ObjectId(it))
-            )
-        }
+        eventParticipantRepository.save(EventParticipant(eventId = saved.id, userId = actorId))
         return saved
     }
 
-    fun leagueStandings(tournamentId: ObjectId): List<LeagueStandingView> {
-        val tournament = requireById(tournamentId)
-        val league = tournament as? League
-            ?: throw ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "Standings are only available for leagues."
-            )
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    fun leagueStandings(tournamentId: ObjectId): List<LeagueStandingResponse> {
+        val league = requireById(tournamentId) as? League
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "League required.")
         return leagueService.standings(league)
     }
 

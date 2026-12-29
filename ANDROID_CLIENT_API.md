@@ -534,7 +534,7 @@ eventTitle, maintenance, startsAt и endsAt (null для бессрочной). 
 
 Тело не требуется. Ответ — обновлённый объект события.
 
-Ошибки: **409** — мест нет, событие уже началось, или вы уже участник; **404** — события нет.
+Ошибки: **409** — мест нет, событие уже началось (кроме самой лиги до конца сезона), или вы уже участник; **404** — события нет.
 
 Сервер гарантирует, что число участников никогда не превысит `maxParticipants`, даже при
 одновременных запросах, и что двойное нажатие кнопки не создаст двух участий.
@@ -621,7 +621,7 @@ eventTitle, maintenance, startsAt и endsAt (null для бессрочной). 
   "maxParticipants": 8,
   "bracketStrategy": "ROUND_ROBIN",
   "eliminationStrategy": "LOSER_ELIMINATION",
-  "scoringStrategy": "LEVEL_WEIGHTED",
+  "scoringStrategy": "PROGRESSIVE",
   "seasonStart": null,
   "seasonEnd": null
 }
@@ -629,8 +629,7 @@ eventTitle, maintenance, startsAt и endsAt (null для бессрочной). 
 
 - `kind`: `SINGLE` | `CHAMPIONSHIP` | `LEAGUE`.
 - `expectedSkillLevel`: `BEGINNER` | `INTERMEDIATE` | `ADVANCED` | `PRO`.
-- Поля стратегий необязательны, значения по умолчанию показаны выше. Сейчас у каждой стратегии
-  одна реализация; перечень значений расширяем без изменения контракта.
+- Поля стратегий необязательны, значения по умолчанию показаны выше.
 - `bracketStrategy` применяется к `SINGLE` и `CHAMPIONSHIP`, `eliminationStrategy` — только
   к `CHAMPIONSHIP`, `scoringStrategy` / `seasonStart` / `seasonEnd` — только к `LEAGUE`.
 
@@ -658,6 +657,12 @@ eventTitle, maintenance, startsAt и endsAt (null для бессрочной). 
 ### 6.2 Список — `GET /events/tournaments?status=PLANNED&gameId=a1…`
 
 Постраничный список объектов из 6.1. Сортировка по умолчанию — `startsAt,ASC`.
+
+Для списка лиг используйте `GET /events/tournaments/leagues`. Параметры `status`, `gameId`,
+`mine` и `active` применяются до пагинации. Для поля «Лига» в форме «Найти оппонента»
+запрашивайте `?mine=true&active=true` со всеми страницами. Активная лига уже запущена,
+находится в границах сезона и может быть заполнена. При выборе используйте `event.id`,
+`event.title` и `event.gameId`. Если список пуст, скрывайте поле.
 
 ### 6.3 Одно турнирное событие — `GET /events/tournaments/{id}`
 
@@ -688,41 +693,83 @@ eventTitle, maintenance, startsAt и endsAt (null для бессрочной). 
 
 Массив объектов событий, отсортированный по раунду.
 
-### 6.7 Партия лиги — `POST /events/tournaments/{id}/games`
+### 6.7 Лига и открытая заявка
 
-У лиги нет фиксированной сетки: партии играются свободными составами. Создать партию может
-**любой участник лиги**.
+Настройки для `POST /events/tournaments` с `kind=LEAGUE` возвращаются и при чтении лиги.
+
+| Поле | Правило |
+|---|---|
+| `startsAt`, `endsAt` | Начало включительно, конец исключительно. Если переданы `seasonStart`, `seasonEnd`, они должны совпадать с датами события. Конец обязателен, допустимо передать только `seasonEnd` вместо `endsAt` |
+| `organizerPlays` | По умолчанию true. При false организатор не занимает место |
+| `scoringStrategy` | PROGRESSIVE по умолчанию, либо CLASSIC |
+| `weeklyGameLimit` | Положительное число зачётных партий на игрока за неделю или null |
+| `opponentGameLimit` | Положительное число встреч каждой пары за сезон или null |
+| `minGamesForPrize` | Положительный минимум зачётных партий для призов или null |
+| `resultConfirmation` | Единственный режим NONE, сразу после finish |
+| `tableIds` | Для самой лиги только пустой список |
+
+Создатель или менеджер запускает сезон вручную после начала при наборе минимума.
+Участники вступают до конца сезона даже после запуска. Новые старты и запись прекращаются
+сразу при наступлении срока. Проверка завершения идёт раз в минуту. Заявки без старта
+отменяются. Для начатых партий даётся ещё 24 часа на `finish`. В этот период статус
+может оставаться IN_PROGRESS, но `active=true` уже исключает лигу. Затем несыгранные
+партии отменяются, лига переходит в FINISHED. Отмена лиги немедленно отменяет все её
+незавершённые партии и освобождает брони.
+
+Участник активной лиги публикует заявку через `POST /events/tournaments/{id}/games`.
 
 ```json
 {
-  "participantIds": ["9f1c…", "7b2d…"],
-  "startsAt": "2026-08-12T19:00:00Z",
-  "durationMinutes": 45
+  "maxParticipants": 4,
+  "description": "Ищем игроков",
+  "startsAt": "2027-01-12T19:00:00Z",
+  "durationMinutes": 90,
+  "tableIds": []
 }
 ```
 
-Ответ — объект созданной партии (`type: TOURNAMENT_GAME`). Дальше — `start` и `finish` как обычно;
-при завершении очки лиги начисляются автоматически.
+Ответ 200 — TOURNAMENT_GAME с одним участником, автором. Игру задаёт лига, минимум
+равен большему из 2 и минимума игры. Вместимость включает автора и не превышает
+максимум игры и лиги. Старое поле `participantIds` запрещено. Столы бронируются
+для этой партии. Остальные участники записываются через `POST /events/{gameId}/join`
+по ID события партии. Выход, старт, отмена и завершение работают как у обычной партии.
 
-Ошибки: **403** — вы не участник лиги; **400** — среди `participantIds` есть не члены лиги,
-дубликаты, или их число не подходит игре; **409** — событие не лига, либо лига уже завершена.
+- 400 — неверные даты, формат, границы или настройки.
+- 403 `LEAGUE_MEMBERSHIP_REQUIRED` — сначала нужно вступить в лигу.
+- 409 `LEAGUE_NOT_STARTED`, `LEAGUE_CLOSED`, `LEAGUE_OPPONENT_LIMIT` — причины
+  в массиве ошибок. Повторные встречи проверяются при записи и ещё раз при старте
+  для всех пар. Не каждый конфликт означает занятую бронь.
 
-### 6.8 Таблица лиги — `GET /events/tournaments/{id}/standings`
+### 6.8 Таблица и детализация
+
+`GET /events/tournaments/{id}/standings` возвращает всех участников, в том числе без партий.
+Для имён используйте `members` из `GET /events/{id}`.
 
 ```json
 [
-  { "userId": "9f1c…", "points": 14, "level": 2 },
-  { "userId": "7b2d…", "points": 3,  "level": 1 }
+  { "userId": "9f1c…", "points": 12, "level": 2, "rank": 1, "prizeRank": 1,
+    "gamesPlayed": 2, "countedGames": 2, "weeklyGamesUsed": 2,
+    "pointsToNextLevel": 8, "winPoints": 5, "eligibleForPrize": true }
 ]
 ```
 
-Отсортировано по убыванию очков. `level` **выводится из очков**, а не хранится отдельно.
+Равные очки дают одно место. Без партий место null. Призовое место считается отдельно
+среди выполнивших минимум (хотя бы одна зачётная партия), до FINISHED оно предварительное.
+За ничью +1, за поражение 0. Победа в PROGRESSIVE приносит 6/5/4/3/2 при порогах
+0/10/20/30/40. В CLASSIC победа всегда даёт 3, уровень и порог null. Старые лиги
+LEVEL_WEIGHTED сохраняют прежнюю шкалу от 5 до 1. Формат исхода задаёт настолка.
 
-Правило начисления (`LEVEL_WEIGHTED`): победа даёт `5 − (уровень − 1)` очков, но не меньше 1;
-ничья — 1; поражение — 0. Уровень равен `1 + очки / 10`, максимум 10. Отсюда и требование
-«чем выше уровень, тем сложнее набирать».
+Неделя начинается в понедельник в 00:00 по времени клуба (`app.league.zone`, по умолчанию
+часовой пояс напоминаний). Фактический старт резервирует недельный лимит и встречи всех
+пар. При отмене резервы снимаются. Зачётное поражение расходует лимит. При исчерпании
+лимита только для этого игрока партия проходит вне зачёта, но учитывается как встреча.
 
-Ошибка **400**, если событие не лига.
+Расписание, история профиля, список и детали партий содержат `leagueId`, `leagueTitle`
+и `leagueResults` для партий лиги. В деталях запланированной партии `weeklyLimitReached`
+предупреждает текущего пользователя. После старта `leagueResults` содержит резерв по
+каждому игроку, после завершения — неизменяемые начисления. Для своей строки ищите
+`userId`. При `counted=false` причина `WEEKLY_LIMIT`. Счёт или место в настолке
+доступны через `GET /events/{gameId}/results`.
 
 ### 6.9 Выбывание в чемпионате — `GET /events/tournaments/{id}/elimination`
 
@@ -944,6 +991,13 @@ interface WanderingTableApi {
     @POST("events/tournaments/{id}/bracket")
     suspend fun generateBracket(@Path("id") id: String): List<EventDto>
 
+    @GET("events/tournaments/leagues")
+    suspend fun leagues(
+        @Query("mine") mine: Boolean = false,
+        @Query("active") active: Boolean = false,
+        @Query("page") page: Int = 0
+    ): PageDto<TournamentDto>
+
     @POST("events/tournaments/{id}/games")
     suspend fun createLeagueGame(
         @Path("id") id: String,
@@ -1047,7 +1101,11 @@ data class EventDto(
     val createdAt: String,
     val startsAt: String? = null,
     val durationMinutes: Int? = null,
-    val participants: List<String>? = null
+    val participants: List<String>? = null,
+    val leagueId: String? = null,
+    val leagueTitle: String? = null,
+    val leagueResults: List<LeagueResultDto>? = null,
+    val weeklyLimitReached: Boolean? = null
 )
 
 data class CreateRegularGameRequest(
@@ -1089,7 +1147,13 @@ data class CreateTournamentRequest(
     val entryFee: String = "0.00",
     val expectedSkillLevel: String = "BEGINNER",
     val minParticipants: Int,
-    val maxParticipants: Int
+    val maxParticipants: Int,
+    val scoringStrategy: String = "PROGRESSIVE",
+    val weeklyGameLimit: Int? = null,
+    val opponentGameLimit: Int? = null,
+    val minGamesForPrize: Int? = null,
+    val organizerPlays: Boolean = true,
+    val resultConfirmation: String = "NONE"
 )
 
 data class TournamentDto(
@@ -1102,17 +1166,37 @@ data class TournamentDto(
     val eliminationStrategy: String? = null,
     val currentRound: Int? = null,
     val scoringStrategy: String? = null,
+    val weeklyGameLimit: Int? = null,
+    val opponentGameLimit: Int? = null,
+    val minGamesForPrize: Int? = null,
+    val organizerPlays: Boolean? = null,
+    val resultConfirmation: String? = null,
     val seasonStart: String? = null,
     val seasonEnd: String? = null
 )
 
 data class CreateLeagueGameRequest(
-    val participantIds: List<String>,
+    val maxParticipants: Int,
     val startsAt: String,
-    val durationMinutes: Int? = null
+    val description: String = "",
+    val durationMinutes: Int? = null,
+    val tableIds: List<String> = emptyList()
 )
 
-data class LeagueStandingDto(val userId: String, val points: Int, val level: Int)
+data class LeagueStandingDto(
+    val userId: String, val points: Int, val level: Int?,
+    val rank: Int?, val prizeRank: Int?, val gamesPlayed: Int, val countedGames: Int,
+    val weeklyGamesUsed: Int, val pointsToNextLevel: Int?, val winPoints: Int,
+    val eligibleForPrize: Boolean
+)
+
+data class LeagueResultDto(
+    val userId: String, val startedAt: String, val scoringStrategy: String,
+    val counted: Boolean, val exclusionReason: String?, val outcome: String?,
+    val pointsBefore: Int?, val pointsAfter: Int?, val pointsAwarded: Int?,
+    val levelBefore: Int?, val levelAfter: Int?, val pointsToNextLevel: Int?
+)
+
 data class ChampionshipStandingDto(
     val userId: String,
     val eliminatedAtRound: Int?,
@@ -1278,7 +1362,7 @@ Everything cool!
 - **Вступление ограничено `maxParticipants` строго**: при одновременных запросах лишние
   получат 409. Показывайте пользователю актуальный `participantsCount` из ответа.
 - **Статистика и таблица лиги считаются на момент чтения**; кешировать их надолго не стоит.
-- **Уровень в лиге не хранится**, а выводится из очков — не сохраняйте его отдельно от очков.
+- Текущий уровень Лиги выводится из очков. Для истории используйте сохранённые значения до и после конкретной партии.
 - **Лимит регистраций** локален для инстанса сервера: при нескольких репликах фактический лимит
   выше номинального.
 

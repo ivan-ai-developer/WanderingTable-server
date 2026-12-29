@@ -58,6 +58,7 @@ abstract class Event {
 
     var title: String = ""
 
+    @Column(length = 2000)
     var description: String = ""
 
     /** Ссылка на запись справочника `Game`. */

@@ -29,6 +29,11 @@ class League : TournamentEvent() {
     @Column(name = "season_end")
     var seasonEnd: Instant? = null
 
+    var weeklyGameLimit: Int? = null
+    var opponentGameLimit: Int? = null
+    var minGamesForPrize: Int? = null
+    var organizerPlays: Boolean? = null
+
     @get:Transient
     override val eventType: String get() = TYPE
 

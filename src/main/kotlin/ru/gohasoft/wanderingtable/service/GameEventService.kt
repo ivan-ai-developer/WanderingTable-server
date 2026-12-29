@@ -25,6 +25,7 @@ import kotlin.jvm.optionals.getOrNull
 
 @Service
 class GameEventService(
+    private val leagues: LeagueService,
     private val clubTables: ClubTableService,
     private val gameEventRepository: GameEventRepository,
     private val eventParticipantRepository: EventParticipantRepository,
@@ -98,9 +99,11 @@ class GameEventService(
         eventId: ObjectId,
         submitted: List<SubmitResultRequest>
     ): Pair<GameEvent, List<GameResult>> {
+        val league = leagues.lock(eventId)
         val event = requireById(eventId)
         eventService.requireCreatorOrClubManager(actorId, event)
 
+        if (league != null) leagues.requireFinish(league)
         if (event.status != EventStatus.IN_PROGRESS) {
             throw ResponseStatusException(
                 HttpStatus.CONFLICT,
