@@ -128,6 +128,56 @@ class LeagueIntegrationTest : ClubFixtures() {
             mapOf("userId" to host.id, field to a), mapOf("userId" to other.id, field to b)
         )), host.accessToken)
 
+    private fun finishLeague(id: String, actor: AuthenticatedUser = host) =
+        postJson("/events/tournaments/$id/finish", emptyMap<String, Any>(), actor.accessToken)
+
+    @Test
+    fun `early finish preserves scored games and awards prizes only to qualified players`() {
+        val id = active("POINTS", "minGamesForPrize" to 2)
+        join(id, third).ok()
+        for (opponent in listOf(guest, third)) {
+            val played = game(id, opponent)
+            start(played).ok()
+            finish(played, opponent, a = 1, b = 9).ok()
+        }
+        val running = game(id)
+        start(running).ok()
+        val planned = request(id).ok().readField("id")
+        assertThat(finishLeague(id, guest).response.status).isEqualTo(403)
+        assertThat(finishLeague(running).response.status).isEqualTo(404)
+
+        val closed = finishLeague(id).ok().jsonTree()
+        assertThat(closed.get("event").get("status").asString()).isEqualTo("FINISHED")
+        assertThat(Instant.parse(closed.get("seasonEnd").asString())).isBeforeOrEqualTo(Instant.now())
+        assertThat(finishLeague(id).response.status).isEqualTo(409)
+        assertThat(finish(running).response.status).isEqualTo(409)
+        assertThat(request(id).response.status).isEqualTo(409)
+        for (unfinished in listOf(planned, running)) {
+            assertThat(getJson("/events/$unfinished", host.accessToken).ok().readField("status")).isEqualTo("CANCELLED")
+        }
+        val rows = table(id)
+        assertThat(rows.getValue(host.id).get("prizeRank").asInt()).isEqualTo(1)
+        assertThat(rows.getValue(host.id).get("countedGames").asInt()).isEqualTo(2)
+        assertThat(rows.getValue(guest.id).get("points").asInt()).isEqualTo(6)
+        assertThat(rows.getValue(guest.id).get("prizeRank").isNull).isTrue()
+        assertThat(rows.getValue(third.id).get("prizeRank").isNull).isTrue()
+    }
+
+    @Test
+    fun `manager can finish running season and release tables but cannot finish before start`() {
+        val manager = registerWithRoles("manager@example.com", Role.CLUB_MANAGER)
+        val id = create().ok().jsonTree().get("event").get("id").asString()
+        assertThat(finishLeague(id, manager).response.status).isEqualTo(409)
+        join(id, guest).ok()
+        start(id).ok()
+        val desk = postJson("/tables", mapOf("name" to "L", "description" to "Room"), manager.accessToken)
+            .ok().readField("id")
+        request(id, tables = listOf(desk)).ok()
+        finishLeague(id, manager).ok()
+        assertThat(getJson("/tables", manager.accessToken).jsonTree().single().get("reservations").size()).isZero()
+        assertThat(table(id).values.all { it.get("prizeRank").isNull }).isTrue()
+    }
+
     @Test
     fun `booking belongs to a game and cancellation of league releases it`() {
         val manager = registerWithRoles("tables@example.com", Role.CLUB_MANAGER)

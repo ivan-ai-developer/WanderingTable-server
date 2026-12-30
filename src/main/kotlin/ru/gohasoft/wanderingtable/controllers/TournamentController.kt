@@ -123,6 +123,12 @@ class TournamentController(
             tableIds = body.tableIds
         ).let { leagueResponses.one(it, it.toResponse(tables = clubTables.forEvent(it))) }
 
+    @PostMapping("/{id}/finish")
+    fun finishLeague(@PathVariable id: String): TournamentResponse {
+        val league = eventService.finishLeague(getCurrentObjectId(), ObjectId(id))
+        return league.toTournamentResponse(eventService.participantIds(league.id), clubTables.forEvent(league))
+    }
+
     @GetMapping("/{id}/standings")
     fun leagueStandings(@PathVariable id: String): List<LeagueStandingResponse> =
         tournamentService.leagueStandings(ObjectId(id))

@@ -112,6 +112,26 @@ class EventService(
     }
 
     @Transactional
+    fun finishLeague(actorId: ObjectId, eventId: ObjectId): League {
+        val league = leagues.lock(eventId)?.takeIf { it.id == eventId }
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "League not found.")
+        requireCreatorOrClubManager(actorId, league)
+        if (league.status != EventStatus.IN_PROGRESS) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "League is not running.")
+        }
+
+        // Preserve the original deadline if the organizer closes during the grace period.
+        val now = nowTruncated()
+        val end = league.seasonEnd ?: league.endsAt
+        if (end == null || now < end) {
+            league.seasonEnd = now
+            league.endsAt = now
+        }
+        seasons.finish(league)
+        return requireById(eventId) as League
+    }
+
+    @Transactional
     fun leave(userId: ObjectId, eventId: ObjectId) {
         leagues.lock(eventId)
         val event = requireById(eventId)
